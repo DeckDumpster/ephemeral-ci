@@ -79,7 +79,10 @@
       "Action": "ec2:GetConsoleOutput",
       "Condition": {
         "StringEquals": {
-          "ec2:ResourceTag/spill:owner": "ephemeral-ci"
+          "ec2:ResourceTag/spill:owner": [
+            "ephemeral-ci",
+            "round"
+          ]
         }
       },
       "Effect": "Allow",
