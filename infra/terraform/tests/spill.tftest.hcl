@@ -231,3 +231,16 @@ run "testenv_resume_store_is_private_and_expires_in_seven_days" {
     error_message = "the instance role may touch only resume/ in the resume bucket"
   }
 }
+
+run "ami_build_role_reads_round_instance_console" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_iam_role_policy.ami_build.policy).Statement :
+      st.Effect == "Allow" && contains(flatten([st.Action]), "ec2:GetConsoleOutput") &&
+      contains(flatten([try(st.Condition.StringEquals["ec2:ResourceTag/spill:owner"], [])]), "round")
+    ])
+    error_message = "the AMI build role must read the console output of spill:owner=round instances"
+  }
+}
