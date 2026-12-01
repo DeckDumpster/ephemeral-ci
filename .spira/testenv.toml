@@ -1,4 +1,4 @@
-# The one tier is the static script; `lint` is omitted so submit runs no container.
+# Submit runs only the `static` tier; each shell suite is a tier run by name (`testenv --suites`).
 image = "docker.io/library/ubuntu:24.04"
 workdir = "/work"
 timeout = 60
@@ -7,3 +7,54 @@ default = ["static"]
 [tier.static]
 argv = ["bash", "scripts/ci-static.sh"]
 timeout = 60
+
+[tier.advance-credentials]
+image = "docker.io/library/python:3.12-bookworm"
+argv = ["bash", "scripts/test-advance-credentials.sh"]
+paths = [".github/workflows/advance-v1.yml"]
+
+[tier.advance-inputs]
+argv = ["bash", "scripts/test-advance-inputs.sh"]
+paths = ["scripts/check-advance-inputs.sh"]
+
+[tier.ami-build]
+argv = ["bash", "scripts/test-ami-build.sh"]
+paths = ["scripts/ami-build.sh"]
+
+[tier.deregister-runner]
+argv = ["bash", "scripts/test-deregister-runner.sh"]
+paths = ["scripts/deregister-runner.sh"]
+
+[tier.guest-diag]
+argv = ["bash", "scripts/test-guest-diag.sh"]
+paths = ["scripts/guest-diag.sh"]
+
+[tier.provision]
+timeout = 600
+image = "docker.io/library/python:3.12-bookworm"
+argv = ["bash", "scripts/test-provision.sh"]
+paths = ["scripts/provision.sh"]
+
+[tier.reap]
+image = "docker.io/library/python:3.12-bookworm"
+argv = ["bash", "scripts/test-reap.sh"]
+paths = ["scripts/reap.sh", "scripts/teardown.sh"]
+
+[tier.spill-params]
+image = "docker.io/library/python:3.12-bookworm"
+argv = ["bash", "scripts/test-spill-params.sh"]
+paths = ["scripts/spill-params.sh", "scripts/ec2-diag.sh", "scripts/check-spill-permissions.sh"]
+
+[tier.tailnet]
+image = "docker.io/library/python:3.12-bookworm"
+argv = ["bash", "scripts/test-tailnet.sh"]
+paths = ["scripts/tailnet.sh"]
+
+[tier.teardown]
+image = "docker.io/library/python:3.12-bookworm"
+argv = ["bash", "scripts/test-teardown.sh"]
+paths = ["scripts/teardown.sh"]
+
+[tier.warm-cache]
+argv = ["bash", "scripts/test-warm-cache.sh"]
+paths = ["scripts/warm-cache.sh", "scripts/check-warm-fresh.sh"]
