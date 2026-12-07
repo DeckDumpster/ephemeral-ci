@@ -509,6 +509,8 @@ fn a_failure_after_launch_names_the_step_and_terminates_the_instance() {
     let out = lab.run();
     assert!(!out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("send the join check"), "{}", text(&out));
+    // Only InvalidInstanceId is sent again; any other refusal is final.
+    assert_eq!(lab.read("aws-argv").matches("ssm send-command").count(), 1);
     assert!(
         lab.read("terminated").contains("--instance-ids i-lab"),
         "{}",
