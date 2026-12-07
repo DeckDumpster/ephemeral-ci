@@ -24,7 +24,7 @@
 #   STUB_IMAGE_STATE    state of the image just created (default available)
 #   STUB_IMAGE_LIST_FAILS  non-empty: listing the images fails
 #   STUB_SNAPSHOTS      path to the describe-snapshots JSON
-#   STUB_PUT_PARAMETER  path to write the put-parameter value to
+#   STUB_PUT_PARAMETER  path to write the put-parameter value to; LabImageId then reads it
 [ -n "${STUB_AWS_ARGV:-}" ] && echo "$*" >> "$STUB_AWS_ARGV"
 if [ -z "${STUB_EC2_INSTANCES+x}" ]; then
   echo "An error occurred (InvalidClientTokenId): stub sts refused" >&2
@@ -43,6 +43,7 @@ case "$1 $2" in
       printf '/ephemeral-ci/spill/%s\t%s\n' "${kv%%=*}" "${kv#*=}"
     done
     image="${STUB_LAB_IMAGE-ami-lab}"
+    [ -s "${STUB_PUT_PARAMETER:-}" ] && image="$(cat "$STUB_PUT_PARAMETER")"
     [ -n "$image" ] && printf '/ephemeral-ci/spill/LabImageId\t%s\n' "$image"
     exit 0 ;;
   "ssm get-parameter") echo ami-canonical; exit 0 ;;

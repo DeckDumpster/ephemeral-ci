@@ -51,4 +51,5 @@ jobs:
         env:
           LAB_INSTANCE_ID: ${{ steps.image.outputs.instance-id }}
           LAB_NEW_IMAGE: ${{ steps.image.outputs.image-id }}
+          LAB_PREVIOUS_IMAGE: ${{ steps.image.outputs.previous-image }}
         run: cargo run --locked --quiet --bin lab-image -- --cleanup

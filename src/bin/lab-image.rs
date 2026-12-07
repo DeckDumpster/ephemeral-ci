@@ -9,8 +9,9 @@
 //! named before, along with lab snapshots no image uses.
 //!
 //! Until the prep is accepted a failure leaves the instance alone. After it, the
-//! lab has no identity left and is terminated, and a new image the parameter
-//! does not name is removed.
+//! lab has no identity left and is terminated. A new image the parameter does not
+//! name is removed; once the parameter names it, the other images are pruned even
+//! if the run fails.
 //!
 //!   lab-image [--cleanup]     --cleanup does that removal for a cancelled run
 //!
@@ -19,7 +20,7 @@
 //! Environment:
 //!   LAB_NAME                   the running lab to image
 //!   LAB_PREP_DEADLINE_SECONDS  default 660
-//!   LAB_INSTANCE_ID, LAB_NEW_IMAGE   what --cleanup removes
+//!   LAB_INSTANCE_ID, LAB_NEW_IMAGE, LAB_PREVIOUS_IMAGE   what --cleanup works on
 //!   AMI_WAIT_SECONDS           default 1800; AMI_POLL_SECONDS (scripts/ami-wait.sh)
 
 use std::env;
@@ -74,7 +75,7 @@ fn image_lab() -> Result<(), String> {
     let mut new = None;
     let published = publish(&instance, previous, &mut new);
     if let Err(e) = published {
-        let left = abandon(Some(&instance), new.as_deref());
+        let left = abandon(Some(&instance), new.as_deref(), Some(previous));
         return Err(match left {
             Ok(()) => e,
             Err(l) => format!("{e}; {l}"),
@@ -165,7 +166,10 @@ fn prep(instance: &str, document: &str) -> Result<(), String> {
 /// `new` is set as soon as the image exists.
 fn publish(instance: &str, previous: &str, new: &mut Option<String>) -> Result<(), String> {
     // The workflow's cancellation step reads these.
-    append("GITHUB_OUTPUT", &format!("instance-id={instance}\n"))?;
+    append(
+        "GITHUB_OUTPUT",
+        &format!("instance-id={instance}\nprevious-image={previous}\n"),
+    )?;
     // Stopped, so no boot gives it an identity again before the snapshot.
     println!("lab-image: stopping {instance}");
     aws(&["ec2", "stop-instances", "--instance-ids", instance])?;
@@ -238,17 +242,28 @@ fn cleanup() -> Result<(), String> {
     abandon(
         set("LAB_INSTANCE_ID").as_deref(),
         set("LAB_NEW_IMAGE").as_deref(),
+        set("LAB_PREVIOUS_IMAGE").as_deref(),
     )
 }
 
-/// What a run that did not finish leaves: remove it. Only an image the parameter
-/// is known not to name may go.
-fn abandon(instance: Option<&str>, new: Option<&str>) -> Result<(), String> {
+/// Finish off a run that did not: terminate the lab, then remove the new image
+/// if the parameter does not name it, or prune the others if it does.
+fn abandon(
+    instance: Option<&str>,
+    new: Option<&str>,
+    previous: Option<&str>,
+) -> Result<(), String> {
     let mut left = Vec::new();
+    if let Some(instance) = instance {
+        if let Err(e) = terminate(instance) {
+            left.push(format!("{instance} could NOT be terminated: {e}"));
+        }
+    }
     if let Some(id) = new {
-        let discard = || -> Result<(), String> {
+        let settle = || -> Result<(), String> {
             if spill_values(&["LabImageId"])? == [id] {
-                return Ok(());
+                // Without the replaced image's id a prune could remove it.
+                return previous.map_or(Ok(()), |previous| prune(id, previous));
             }
             let listing = aws(&[
                 "ec2",
@@ -260,13 +275,8 @@ fn abandon(instance: Option<&str>, new: Option<&str>) -> Result<(), String> {
             ])?;
             remove_image(id, &listing)
         };
-        if let Err(e) = discard() {
-            left.push(format!("the image {id} could NOT be removed: {e}"));
-        }
-    }
-    if let Some(instance) = instance {
-        if let Err(e) = terminate(instance) {
-            left.push(format!("{instance} could NOT be terminated: {e}"));
+        if let Err(e) = settle() {
+            left.push(format!("images could NOT be cleaned up after {id}: {e}"));
         }
     }
     if left.is_empty() {

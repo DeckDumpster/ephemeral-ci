@@ -417,6 +417,33 @@ fn a_cancelled_runs_cleanup_removes_its_unpublished_image_and_the_lab() {
 }
 
 #[test]
+fn a_failure_after_the_parameter_is_written_still_prunes() {
+    let mut lab = Lab::new("terminatefail");
+    lab.set("STUB_AWS_FAIL", "terminate-instances");
+    let out = lab.run();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert_eq!(
+        lab.args("ec2 deregister-image", "--image-id"),
+        set(&["ami-old1", "ami-old2"])
+    );
+}
+
+#[test]
+fn a_cleanup_after_publication_prunes_and_keeps_the_new_and_replaced_images() {
+    let mut lab = Lab::new("cancelled-late");
+    fs::write(lab.dir.join("parameter"), "ami-new").unwrap();
+    lab.set("LAB_INSTANCE_ID", "i-lab");
+    lab.set("LAB_NEW_IMAGE", "ami-new");
+    lab.set("LAB_PREVIOUS_IMAGE", "ami-lab");
+    let out = lab.command().arg("--cleanup").output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        lab.args("ec2 deregister-image", "--image-id"),
+        set(&["ami-old1", "ami-old2"])
+    );
+}
+
+#[test]
 fn a_cleanup_keeps_the_image_the_parameter_names() {
     let mut lab = Lab::new("cancelled-published");
     lab.set("LAB_INSTANCE_ID", "i-lab");
@@ -490,9 +517,15 @@ fn prep(lab: &Lab, tools: &[(&str, &str)]) -> (Output, PathBuf) {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let cloud_init = format!("rm -rf '{}/var/lib/cloud/instances'", root.display());
+    // Records what would run as ubuntu, and has one Spira unit loaded.
+    let runuser = format!(
+        r#"echo "$*" >> '{}/as-ubuntu'
+case "$*" in *list-units*) echo "spira-runtime.service loaded active running x" ;; esac"#,
+        root.display()
+    );
     let mut stubs: HashMap<&str, &str> = [
         ("id", "echo 1000"),
-        ("runuser", ":"),
+        ("runuser", runuser.as_str()),
         ("pkill", ":"),
         ("mountpoint", "exit 1"),
         ("tailscale", ":"),
@@ -559,6 +592,13 @@ fn the_prep_removes_the_install_and_identity_keeps_the_tools_and_the_run_accepts
         assert!(root.join(kept).exists(), "{kept} missing: {}", text(&out));
     }
     assert_eq!(fs::read(root.join("etc/machine-id")).unwrap(), b"");
+    let as_ubuntu = fs::read_to_string(root.join("as-ubuntu")).unwrap();
+    for want in [
+        "systemctl --user disable --now spira-runtime.service",
+        "podman rm -af",
+    ] {
+        assert!(as_ubuntu.contains(want), "{want} not in {as_ubuntu}");
+    }
 
     // What the document prints is what the run accepts.
     let mut run = Lab::new("document-run");
