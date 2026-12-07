@@ -83,6 +83,10 @@ the full `capacity-timeout-seconds` first. `spill-max-instances` caps concurrent
 EC2 runners from this run (default 4); the reaper terminates any instance older
 than 8 hours.
 
+A hand-launched lab instance is tagged `spill:owner=ephemeral-ci` and
+`ephemeral-ci:lab=<name>`. The reaper keeps it for 8 hours, then terminates it.
+Without the lab tag it is an orphan and goes after 15 minutes.
+
 **EC2 spill costs money.** On-demand `c7i.2xlarge` in us-west-2 is roughly
 $0.40/hr; spot is about a third of that and is the default, falling back to
 on-demand when spot is refused. A spot reclaim mid-job ends that job red with no

@@ -569,7 +569,7 @@ fn young_lab_is_kept_past_the_orphan_grace() {
     assert!(r.status.success(), "{err}");
     assert!(h.terminated().is_empty(), "{err}");
     assert!(
-        err.contains("EC2 lab i-spill (lab spira-idle-lab, 0h, ~$"),
+        err.contains("EC2 i-spill (lab spira-idle-lab, 0h, ~$"),
         "{err}"
     );
     assert!(err.contains("within age cutoff — keeping"), "{err}");
@@ -584,7 +584,7 @@ fn lab_past_the_age_cutoff_is_terminated() {
     assert!(r.status.success(), "{err}");
     assert!(h.terminated().contains("i-spill"), "{err}");
     assert!(
-        err.contains("EC2 lab i-spill (lab spira-idle-lab, 9h, ~$"),
+        err.contains("EC2 i-spill (lab spira-idle-lab, 9h, ~$"),
         "{err}"
     );
 }
@@ -597,7 +597,7 @@ fn stopped_young_lab_is_terminated_and_named_a_lab() {
     let err = stderr(&r);
     assert!(h.terminated().contains("i-spill"), "{err}");
     assert!(
-        err.contains("EC2 lab i-spill (lab spira-idle-lab, 0h, ~$"),
+        err.contains("EC2 i-spill (lab spira-idle-lab, 0h, ~$"),
         "{err}"
     );
 }
@@ -610,7 +610,7 @@ fn lab_named_like_a_builder_is_still_a_lab() {
     let r = h.run(8);
     let err = stderr(&r);
     assert!(h.terminated().is_empty(), "{err}");
-    assert!(err.contains("EC2 lab i-spill"), "{err}");
+    assert!(err.contains("EC2 i-spill (lab spira-idle-lab"), "{err}");
 }
 
 #[test]
@@ -641,5 +641,5 @@ fn runner_tag_outranks_the_lab_tag() {
     assert!(r.status.success(), "{err}");
     assert!(h.terminated().is_empty(), "{err}");
     assert!(err.contains("runner busy — keeping"), "{err}");
-    assert!(!err.contains("EC2 lab"), "{err}");
+    assert!(!err.contains("lab spira-idle-lab"), "{err}");
 }
