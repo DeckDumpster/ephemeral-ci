@@ -95,6 +95,10 @@ GH_ORG="${GH_ORG:-}"
 MAX_AGE_HOURS=8
 DRY_RUN=false
 
+# Every Proxmox call is bounded: an API that accepts and then stalls would
+# otherwise hold the pass, and the EC2 leg waits behind it.
+PVE_TIMEOUTS=(--connect-timeout 10 --max-time 60)
+
 while [ $# -gt 0 ]; do
     case $1 in
         --max-age-hours)
@@ -115,11 +119,6 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
-
-if [ -z "$PVE_NODE" ]; then
-    echo "reap.sh: PVE_NODE is required" >&2
-    exit 1
-fi
 
 # ---------------------------------------------------------------------------
 # GitHub runner busy check
@@ -255,11 +254,11 @@ PYRUN
 # ---------------------------------------------------------------------------
 vm_stop() {
     local vmid="$1"
-    pvapi POST "/nodes/${PVE_NODE}/qemu/${vmid}/status/stop" 2>/dev/null || true
+    pvapi POST "/nodes/${PVE_NODE}/qemu/${vmid}/status/stop" "${PVE_TIMEOUTS[@]}" 2>/dev/null || true
     local deadline=$(( $(date +%s) + 60 ))
     while true; do
         local vm_status
-        pvapi GET "/nodes/${PVE_NODE}/qemu/${vmid}/status/current" 2>/dev/null || break
+        pvapi GET "/nodes/${PVE_NODE}/qemu/${vmid}/status/current" "${PVE_TIMEOUTS[@]}" 2>/dev/null || break
         vm_status="$(printf '%s' "$PVAPI_BODY" \
             | python3 -c "import json,sys; print(json.load(sys.stdin).get('data',{}).get('status',''))" 2>/dev/null
         )" || break
@@ -286,6 +285,11 @@ fi
 
 proxmox_leg() {
 
+if [ -z "$PVE_NODE" ]; then
+    echo "reap.sh: PVE_NODE is required" >&2
+    return 1
+fi
+
 # Read the template's meta.ctime once. Proxmox copies the meta field verbatim
 # from the template at clone time, so a clone's meta.ctime is the template's
 # creation time, not the clone's own. A VM whose meta.ctime equals the
@@ -293,7 +297,7 @@ proxmox_leg() {
 # being as old as the template (law-a-control-that-cannot-check-must-refuse).
 # On failure the comparison is skipped and the meta.ctime fallback proceeds.
 TEMPLATE_META_EPOCH=""
-if pvapi GET "/nodes/${PVE_NODE}/qemu/${TEMPLATE_VMID}/config" && [[ "${PVAPI_STATUS:-}" = 2* ]]; then
+if pvapi GET "/nodes/${PVE_NODE}/qemu/${TEMPLATE_VMID}/config" "${PVE_TIMEOUTS[@]}" && [[ "${PVAPI_STATUS:-}" = 2* ]]; then
     TEMPLATE_META_EPOCH="$(python3 - "$PVAPI_BODY" <<'EOF'
 import json, sys, re
 meta = json.loads(sys.argv[1]).get("data", {}).get("meta", "")
@@ -309,7 +313,7 @@ fi
 # template and live clones; the gh-runner-* name filter is still required
 # because the template itself is in the pool and must never be reaped.
 QEMU_LIST=""
-if ! pvapi GET "/nodes/${PVE_NODE}/qemu"; then
+if ! pvapi GET "/nodes/${PVE_NODE}/qemu" "${PVE_TIMEOUTS[@]}"; then
     echo "reap.sh: failed to enumerate VMs from Proxmox API" >&2
     return 1
 fi
@@ -393,7 +397,7 @@ EOF
     # timestamp). Reading from the API JSON avoids the original awk
     # field-separator bug where awk -F'creation=' never matched.
     VM_CONFIG=""
-    if ! pvapi GET "/nodes/${PVE_NODE}/qemu/${VMID}/config"; then
+    if ! pvapi GET "/nodes/${PVE_NODE}/qemu/${VMID}/config" "${PVE_TIMEOUTS[@]}"; then
         echo "reap.sh: VM $VMID ($VM_NAME): failed to read config; skipping" >&2
         (( skipped++ )) || true
         (( unknown_age++ )) || true
@@ -531,7 +535,7 @@ EOF
     vm_stop "$VMID" || true
 
     # Destroy. purge=1 removes disks and snapshots registered to this VM.
-    if pvapi DELETE "/nodes/${PVE_NODE}/qemu/${VMID}?purge=1" && [[ "${PVAPI_STATUS:-}" = 2* ]]; then
+    if pvapi DELETE "/nodes/${PVE_NODE}/qemu/${VMID}?purge=1" "${PVE_TIMEOUTS[@]}" && [[ "${PVAPI_STATUS:-}" = 2* ]]; then
         # Remove the cloud-init snippet that holds the registration token.
         # An orphan by definition never had a teardown, so nothing removed it.
         _REAP_SNIPPET="${SNIPPETS_DIR}/gh-runner-${VMID}.yaml"
@@ -577,8 +581,8 @@ fi
 #   - stale AMI-builder instances (Name=ephemeral-ci-runner, age-only)
 #   - orphaned EBS volumes tagged spill:owner=ephemeral-ci in available state
 #
-# Skipped gracefully when the aws CLI is unavailable or credentials are not
-# configured.
+# Skipped gracefully when the aws CLI is unavailable or no credentials are
+# supplied. Supplied credentials that sts rejects fail the leg.
 #
 # Environment variables:
 #   SPILL_REGION — AWS region (default: us-west-2)
@@ -635,8 +639,14 @@ ec2_leg() {
 
 if ! command -v aws >/dev/null 2>&1; then
     echo "reap.sh: aws CLI not found; EC2 reaping skipped" >&2
-elif ! aws sts get-caller-identity >/dev/null 2>&1; then
-    echo "reap.sh: AWS credentials not configured; EC2 reaping skipped" >&2
+elif ! sts_error="$(aws sts get-caller-identity 2>&1 >/dev/null)"; then
+    # Credentials that were supplied and do not work mean this leg cannot
+    # enumerate; only a host given none is skipped.
+    if [ -n "${AWS_ACCESS_KEY_ID:-}${AWS_PROFILE:-}${AWS_ROLE_ARN:-}${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
+        echo "reap.sh: EC2: AWS credentials were supplied but sts get-caller-identity failed: $sts_error" >&2
+        return 1
+    fi
+    echo "reap.sh: AWS credentials not configured; EC2 reaping skipped: $sts_error" >&2
 else
 
 ec2_reaped=0

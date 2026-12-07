@@ -140,6 +140,11 @@ impl Host {
         Command::new("bash")
             .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/reap.sh"))
             .args(["--max-age-hours", &max_age_hours.to_string()])
+            // The caller's own AWS identity must not decide a verdict.
+            .env_remove("AWS_ACCESS_KEY_ID")
+            .env_remove("AWS_PROFILE")
+            .env_remove("AWS_ROLE_ARN")
+            .env_remove("AWS_WEB_IDENTITY_TOKEN_FILE")
             .envs(&self.env)
             .output()
             .unwrap()
@@ -475,4 +480,64 @@ fn clean_pass_with_nothing_to_reap_exits_zero() {
     let r = h.run(8);
     assert!(r.status.success(), "{}", stderr(&r));
     assert!(h.terminated().is_empty());
+}
+
+/// Credentials that were supplied and do not work are a leg that cannot
+/// enumerate, not a host without AWS.
+#[test]
+fn rejected_aws_credentials_fail_the_ec2_leg() {
+    let mut h = Host::new("stsfail");
+    h.set("AWS_ACCESS_KEY_ID", "AKIASTUB");
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("stub sts refused"), "{err}");
+    assert!(err.contains("failed leg(s): EC2\n"), "{err}");
+}
+
+#[test]
+fn unparseable_launch_time_fails_the_ec2_leg() {
+    let mut h = Host::new("badlaunch");
+    h.set(
+        "STUB_EC2_INSTANCES",
+        r#"[[{"id": "i-badlaunch", "state": "running", "launch": "yesterday", "tags": []}]]"#,
+    );
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("unparseable launch time"), "{err}");
+    assert!(err.contains("failed leg(s): EC2\n"), "{err}");
+    assert!(h.terminated().is_empty());
+}
+
+#[test]
+fn missing_pve_node_does_not_stop_the_ec2_leg() {
+    let mut h = Host::new("nonode");
+    h.orphan_instance();
+    h.set("PVE_NODE", "");
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(h.terminated().contains("i-orphan"), "{err}");
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("PVE_NODE is required"), "{err}");
+    assert!(err.contains("failed leg(s): Proxmox\n"), "{err}");
+}
+
+/// A Proxmox API that accepts and then stalls must not hold the EC2 leg: every
+/// call the reaper makes to it is bounded.
+#[test]
+fn every_proxmox_call_is_time_bounded() {
+    let mut h = Host::new("bounded");
+    h.set_age(207, now() - 9 * 3600);
+    h.set("STUB_VM_LIST", runner_list(207));
+    let argv = h.dir.join("argv.txt");
+    h.set("STUB_ARGV", argv.to_str().unwrap());
+    let r = h.run(8);
+    assert!(h.reaped().contains("207"), "{}", stderr(&r));
+    let calls = fs::read_to_string(&argv).unwrap();
+    let proxmox: Vec<&str> = calls.lines().filter(|l| l.contains("/api2/json")).collect();
+    assert!(proxmox.iter().any(|l| l.contains("DELETE")), "{calls}");
+    for call in proxmox {
+        assert!(call.contains("--max-time"), "unbounded: {call}");
+    }
 }
