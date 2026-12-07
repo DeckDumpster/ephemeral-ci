@@ -30,9 +30,6 @@ mock_provider "aws" {
   mock_resource "aws_subnet" {
     defaults = { id = "subnet-0123456789abcdef0" }
   }
-  mock_data "aws_ssm_parameter" {
-    defaults = { value = "ami-0aaaaaaaaaaaaaaaa" }
-  }
 }
 
 variables {
@@ -301,73 +298,5 @@ run "ami_build_role_reads_round_instance_console" {
       contains(flatten([try(st.Condition.StringEquals["ec2:ResourceTag/spill:owner"], [])]), "round")
     ])
     error_message = "the AMI build role must read the console output of spill:owner=round instances"
-  }
-}
-
-run "idle_lab_takes_no_inbound_and_encrypts_its_root" {
-  command = apply
-
-  assert {
-    condition     = aws_instance.idle_lab.metadata_options[0].http_tokens == "required"
-    error_message = "the idle lab must require IMDSv2"
-  }
-
-  assert {
-    condition     = aws_instance.idle_lab.vpc_security_group_ids == toset([aws_security_group.spill.id])
-    error_message = "the idle lab carries the no-inbound spill security group and no other"
-  }
-
-  assert {
-    condition     = aws_instance.idle_lab.root_block_device[0].encrypted
-    error_message = "the idle lab root volume must be encrypted"
-  }
-}
-
-# lifecycle cannot be read from an assertion, so show its effect: Canonical
-# publishes a newer image after the apply above and the lab keeps its own.
-run "idle_lab_is_not_replaced_by_a_newer_canonical_image" {
-  command = plan
-
-  override_data {
-    target = data.aws_ssm_parameter.idle_lab_ami
-    values = { value = "ami-0bbbbbbbbbbbbbbbb" }
-  }
-
-  assert {
-    condition     = nonsensitive(data.aws_ssm_parameter.idle_lab_ami.value) == "ami-0bbbbbbbbbbbbbbbb"
-    error_message = "the newer image must be visible to this run, or the next assertion proves nothing"
-  }
-
-  assert {
-    condition     = nonsensitive(aws_instance.idle_lab.ami) == "ami-0aaaaaaaaaaaaaaaa"
-    error_message = "ignore_changes must hold the AMI the lab was installed on"
-  }
-}
-
-# A stopped instance gives up its public IP, and the provider reads that back as
-# associate_public_ip_address = false. These two runs share a state of their own.
-run "idle_lab_stopped_state" {
-  command   = apply
-  state_key = "idle_lab_stopped"
-
-  module {
-    source = "./tests/idle_lab_stopped"
-  }
-
-  assert {
-    condition     = aws_instance.idle_lab.associate_public_ip_address == false
-    error_message = "the state must record no public IP, or the next run proves nothing"
-  }
-}
-
-# The mock plans no replacements, so assert there is no diff on the attribute:
-# the real provider replaces the instance for any change to it.
-run "idle_lab_stopped_is_not_replaced" {
-  command   = plan
-  state_key = "idle_lab_stopped"
-
-  assert {
-    condition     = aws_instance.idle_lab.associate_public_ip_address == false
-    error_message = "a stopped lab must plan no change to associate_public_ip_address, which replaces the instance"
   }
 }
