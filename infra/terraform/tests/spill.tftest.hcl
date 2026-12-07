@@ -235,19 +235,6 @@ run "testenv_resume_store_is_private_and_expires_in_seven_days" {
   }
 }
 
-run "ami_build_role_reads_round_instance_console" {
-  command = apply
-
-  assert {
-    condition = anytrue([
-      for st in jsondecode(aws_iam_role_policy.ami_build.policy).Statement :
-      st.Effect == "Allow" && contains(flatten([st.Action]), "ec2:GetConsoleOutput") &&
-      contains(flatten([try(st.Condition.StringEquals["ec2:ResourceTag/spill:owner"], [])]), "round")
-    ])
-    error_message = "the AMI build role must read the console output of spill:owner=round instances"
-  }
-}
-
 # jsonencode sorts keys, so these compare whole statements: an extra action,
 # resource or condition fails them as surely as a missing one.
 run "spill_role_launches_a_lab_instance" {
@@ -301,6 +288,19 @@ run "spill_role_reads_only_canonicals_ubuntu_image_parameter" {
         Resource = "arn:aws:ssm:us-west-2::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
     })]
     error_message = "the spill role may get Canonical's Ubuntu 24.04 image parameter and no other"
+  }
+}
+
+run "ami_build_role_reads_round_instance_console" {
+  command = apply
+
+  assert {
+    condition = anytrue([
+      for st in jsondecode(aws_iam_role_policy.ami_build.policy).Statement :
+      st.Effect == "Allow" && contains(flatten([st.Action]), "ec2:GetConsoleOutput") &&
+      contains(flatten([try(st.Condition.StringEquals["ec2:ResourceTag/spill:owner"], [])]), "round")
+    ])
+    error_message = "the AMI build role must read the console output of spill:owner=round instances"
   }
 }
 
