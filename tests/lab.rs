@@ -370,9 +370,10 @@ esac"#
     }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let bash = |script: String| {
+        // `/run/` first: the test directory's own path may contain it.
         let moved = script
-            .replace("/home/ubuntu", &home.display().to_string())
-            .replace("/run/", &format!("{}/", run.display()));
+            .replace("/run/", &format!("{}/", run.display()))
+            .replace("/home/ubuntu", &home.display().to_string());
         Command::new("bash")
             .args(["-c", &moved])
             .env("PATH", &path)
