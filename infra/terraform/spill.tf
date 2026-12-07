@@ -205,7 +205,7 @@ resource "aws_ssm_document" "lab_join" {
   content         = file("${path.module}/documents/lab-join.json")
 }
 
-# Run by the lab image workflow (scripts/lab-image.sh): cleans a used lab before
+# Run by the lab image workflow (src/bin/lab-image.rs): cleans a used lab before
 # it is imaged and reports what is left.
 resource "aws_ssm_document" "lab_image_prep" {
   name            = "ephemeral-ci-lab-image-prep"

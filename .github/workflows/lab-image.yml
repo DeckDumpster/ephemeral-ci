@@ -2,7 +2,7 @@ name: Lab image
 
 # One run makes a running lab (lab.yml) the lab image: it cleans the lab, images
 # it, points /ephemeral-ci/spill/LabImageId at the image, terminates the lab and
-# removes all other lab images except the one replaced (scripts/lab-image.sh).
+# removes all other lab images except the one replaced (src/bin/lab-image.rs).
 #
 # workflow_dispatch only: it destroys the lab it is given.
 
@@ -26,7 +26,8 @@ concurrency:
 jobs:
   image:
     runs-on: ubuntu-latest
-    # Under the role session's one hour, over the image wait's 45-minute guard.
+    # Under the role session's one hour; over the program's own waits (11 minutes
+    # of prep, 10 of stopping, 30 of imaging).
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +39,16 @@ jobs:
           aws-region: us-west-2
 
       - name: Prepare, image and publish the lab
+        id: image
         env:
           LAB_NAME: ${{ inputs.name }}
-        run: bash scripts/lab-image.sh
+        run: cargo run --locked --quiet --bin lab-image
+
+      # The step above cleans up its own failures; a cancelled or timed-out run
+      # kills it before it can.
+      - name: Remove what a cancelled run left
+        if: cancelled() && steps.image.outputs.instance-id != ''
+        env:
+          LAB_INSTANCE_ID: ${{ steps.image.outputs.instance-id }}
+          LAB_NEW_IMAGE: ${{ steps.image.outputs.image-id }}
+        run: cargo run --locked --quiet --bin lab-image -- --cleanup

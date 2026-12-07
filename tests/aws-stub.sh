@@ -23,6 +23,7 @@
 #   STUB_IMAGES         path to the describe-images JSON
 #   STUB_IMAGE_STATE    state of the image just created (default available)
 #   STUB_IMAGE_LIST_FAILS  non-empty: listing the images fails
+#   STUB_SNAPSHOTS      path to the describe-snapshots JSON
 #   STUB_PUT_PARAMETER  path to write the put-parameter value to
 [ -n "${STUB_AWS_ARGV:-}" ] && echo "$*" >> "$STUB_AWS_ARGV"
 if [ -z "${STUB_EC2_INSTANCES+x}" ]; then
@@ -94,6 +95,7 @@ case "$1 $2" in
     exit 0 ;;
   "ec2 stop-instances" | "ec2 deregister-image" | "ec2 delete-snapshot") exit 0 ;;
   "ec2 create-image") echo ami-new; exit 0 ;;
+  "ec2 describe-snapshots") cat "$STUB_SNAPSHOTS"; exit 0 ;;
   "ec2 describe-images")
     case "$*" in
       *"Images[0].State"*) echo "${STUB_IMAGE_STATE:-available}" ;;

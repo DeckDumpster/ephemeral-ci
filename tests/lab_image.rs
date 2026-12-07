@@ -1,4 +1,4 @@
-//! Tests for scripts/lab-image.sh, the program .github/workflows/lab-image.yml
+//! Tests for src/bin/lab-image.rs, the program .github/workflows/lab-image.yml
 //! runs, and for the prep document it sends. AWS calls are answered by
 //! tests/aws-stub.sh on PATH.
 
@@ -80,6 +80,16 @@ impl Lab {
             format!(r#"{{"Images":[{}]}}"#, images.join(",")),
         )
         .unwrap();
+        let snapshots = ["ami-new", "ami-lab", "ami-old1", "ami-old2", "orphan"].map(|id| {
+            format!(
+                r#"{{"SnapshotId":"snap-{id}","Tags":[{{"Key":"ephemeral-ci:lab-image","Value":"true"}}]}}"#
+            )
+        });
+        fs::write(
+            dir.join("snapshots.json"),
+            format!(r#"{{"Snapshots":[{}]}}"#, snapshots.join(",")),
+        )
+        .unwrap();
         let path = format!("{}:{}", stub.display(), std::env::var("PATH").unwrap());
         let file = |name: &str| dir.join(name).display().to_string();
         let env = [
@@ -88,6 +98,8 @@ impl Lab {
             ("STUB_EC2_INSTANCES", instance("running", LAB_TAGS)),
             ("STUB_PREP_OUTPUT", clean_prep()),
             ("STUB_IMAGES", file("images.json")),
+            ("STUB_SNAPSHOTS", file("snapshots.json")),
+            ("GITHUB_OUTPUT", file("output")),
             ("STUB_AWS_ARGV", file("aws-argv")),
             ("STUB_TERMINATED", file("terminated")),
             ("STUB_PUT_PARAMETER", file("parameter")),
@@ -105,12 +117,13 @@ impl Lab {
     }
 
     fn run(&self) -> Output {
-        Command::new("bash")
-            .arg("scripts/lab-image.sh")
-            .current_dir(ROOT)
-            .envs(&self.env)
-            .output()
-            .unwrap()
+        self.command().output().unwrap()
+    }
+
+    fn command(&self) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_lab-image"));
+        c.current_dir(ROOT).envs(&self.env);
+        c
     }
 
     fn read(&self, name: &str) -> String {
@@ -322,7 +335,7 @@ fn success_images_the_stopped_lab_names_it_and_terminates_the_source() {
     );
     assert_eq!(
         lab.args("ec2 delete-snapshot", "--snapshot-id"),
-        set(&["snap-ami-old1", "snap-ami-old2"])
+        set(&["snap-ami-old1", "snap-ami-old2", "snap-orphan"])
     );
     let listing = lab
         .calls("ec2 describe-images")
@@ -355,6 +368,62 @@ fn a_failed_image_listing_removes_nothing_and_fails_the_run() {
     assert!(lab.calls("ec2 deregister-image").is_empty());
     assert!(lab.calls("ec2 delete-snapshot").is_empty());
     assert_eq!(lab.read("parameter"), "ami-new");
+}
+
+#[test]
+fn a_failed_snapshot_listing_removes_nothing() {
+    let mut lab = Lab::new("snaplistfail");
+    lab.set("STUB_AWS_FAIL", "describe-snapshots");
+    let out = lab.run();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("nothing removed"), "{}", text(&out));
+    assert!(lab.calls("ec2 deregister-image").is_empty());
+    assert!(lab.calls("ec2 delete-snapshot").is_empty());
+}
+
+#[test]
+fn a_prep_that_outlasts_one_waiter_is_waited_on_again() {
+    let mut lab = Lab::new("rearm");
+    let expired = lab.dir.join("expired").display().to_string();
+    lab.set("STUB_WAITER_EXPIRES", &expired);
+    let out = lab.run();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lab.calls("ssm wait").len(), 2);
+}
+
+#[test]
+fn a_prep_still_running_at_its_deadline_is_refused_untouched() {
+    let mut lab = Lab::new("deadline");
+    lab.set("STUB_WAITER_BLOCKS", "ssm wait");
+    lab.set("LAB_PREP_DEADLINE_SECONDS", "1");
+    let out = lab.run();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(lab.calls("ec2 create-image").is_empty(), "{}", text(&out));
+    assert!(lab.calls("ec2 terminate-instances").is_empty());
+}
+
+#[test]
+fn a_cancelled_runs_cleanup_removes_its_unpublished_image_and_the_lab() {
+    let mut lab = Lab::new("cancelled");
+    lab.set("LAB_INSTANCE_ID", "i-lab");
+    lab.set("LAB_NEW_IMAGE", "ami-new");
+    let out = lab.command().arg("--cleanup").output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        lab.args("ec2 deregister-image", "--image-id"),
+        set(&["ami-new"])
+    );
+    assert!(lab.read("terminated").contains("--instance-ids i-lab"));
+}
+
+#[test]
+fn a_cleanup_keeps_the_image_the_parameter_names() {
+    let mut lab = Lab::new("cancelled-published");
+    lab.set("LAB_INSTANCE_ID", "i-lab");
+    lab.set("LAB_NEW_IMAGE", "ami-lab");
+    let out = lab.command().arg("--cleanup").output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(lab.calls("ec2 deregister-image").is_empty());
 }
 
 #[test]
@@ -502,7 +571,8 @@ fn the_prep_removes_the_install_and_identity_keeps_the_tools_and_the_run_accepts
 fn the_prep_names_what_it_could_not_remove() {
     let lab = Lab::new("document-left");
     // cloud-init clean does nothing and the tailnet state cannot be removed.
-    let rm = r#"for a; do case "$a" in */tailscaled.state) exit 1 ;; esac; done; exec /bin/rm "$@""#;
+    let rm =
+        r#"for a; do case "$a" in */tailscaled.state) exit 1 ;; esac; done; exec /bin/rm "$@""#;
     let (out, _) = prep(&lab, &[("cloud-init", ":"), ("rm", rm)]);
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
     for want in [

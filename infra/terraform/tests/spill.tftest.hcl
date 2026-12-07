@@ -307,13 +307,13 @@ run "spill_role_images_a_lab_and_prunes_only_lab_images" {
         }),
         jsonencode({
           Action    = "ec2:CreateImage"
-          Condition = { StringEquals = { "aws:RequestTag/ephemeral-ci:lab-image" = "true" } }
+          Condition = { "ForAllValues:StringEquals" = { "aws:TagKeys" = ["ephemeral-ci:lab-image", "Name"] }, StringEquals = { "aws:RequestTag/ephemeral-ci:lab-image" = "true" } }
           Effect    = "Allow"
           Resource  = ["arn:aws:ec2:us-west-2::image/*", "arn:aws:ec2:us-west-2::snapshot/*"]
         }),
         jsonencode({
           Action    = "ec2:CreateTags"
-          Condition = { StringEquals = { "ec2:CreateAction" = "CreateImage" } }
+          Condition = { "ForAllValues:StringEquals" = { "aws:TagKeys" = ["ephemeral-ci:lab-image", "Name"] }, StringEquals = { "ec2:CreateAction" = "CreateImage" } }
           Effect    = "Allow"
           Resource  = ["arn:aws:ec2:us-west-2::image/*", "arn:aws:ec2:us-west-2::snapshot/*"]
         }),
@@ -323,6 +323,7 @@ run "spill_role_images_a_lab_and_prunes_only_lab_images" {
           Effect    = "Allow"
           Resource  = ["arn:aws:ec2:us-west-2::image/*", "arn:aws:ec2:us-west-2::snapshot/*"]
         }),
+        jsonencode({ Action = "ec2:DescribeSnapshots", Effect = "Allow", Resource = "*" }),
       ] : contains([for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)], want)
     ])
     error_message = "the spill role must image only labs and remove only lab images and snapshots"

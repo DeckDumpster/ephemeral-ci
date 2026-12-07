@@ -121,6 +121,12 @@
     {
       "Action": "ec2:CreateImage",
       "Condition": {
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "ephemeral-ci:lab-image",
+            "Name"
+          ]
+        },
         "StringEquals": {
           "aws:RequestTag/ephemeral-ci:lab-image": "true"
         }
@@ -134,6 +140,12 @@
     {
       "Action": "ec2:CreateTags",
       "Condition": {
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "ephemeral-ci:lab-image",
+            "Name"
+          ]
+        },
         "StringEquals": {
           "ec2:CreateAction": "CreateImage"
         }
@@ -159,6 +171,11 @@
         "arn:aws:ec2:us-west-2::image/*",
         "arn:aws:ec2:us-west-2::snapshot/*"
       ]
+    },
+    {
+      "Action": "ec2:DescribeSnapshots",
+      "Effect": "Allow",
+      "Resource": "*"
     },
     {
       "Action": "ssm:PutParameter",

@@ -30,7 +30,7 @@ resource "aws_ssm_parameter" "spill" {
 
 # The image lab-launch (src/bin/lab-launch.rs) starts from: an image id, or
 # `canonical` for Canonical's Ubuntu 24.04. Terraform creates the parameter with
-# this first value and leaves later rewrites alone (scripts/lab-image.sh writes
+# this first value and leaves later rewrites alone (src/bin/lab-image.rs writes
 # them). The image is not a resource.
 resource "aws_ssm_parameter" "lab_image" {
   name  = "${local.spill_param_path}/LabImageId"

@@ -175,8 +175,8 @@ the shared reader.
 | `/ephemeral-ci/spill/DeliverDocumentName` | SSM document that delivers the runner token |
 | `/ephemeral-ci/spill/DiagnoseDocumentName` | SSM document `ec2-diag.sh` runs |
 | `/ephemeral-ci/spill/LabJoinDocumentName` | SSM document the lab launch waits on |
-| `/ephemeral-ci/spill/LabImagePrepDocumentName` | SSM document `lab-image.sh` cleans a lab with |
-| `/ephemeral-ci/spill/LabImageId` | the lab's image id, or `canonical`; Terraform sets it once, `lab-image.sh` rewrites it |
+| `/ephemeral-ci/spill/LabImagePrepDocumentName` | SSM document `lab-image` cleans a lab with |
+| `/ephemeral-ci/spill/LabImageId` | the lab's image id, or `canonical`; Terraform sets it once, `lab-image` rewrites it |
 
 #### Round VMs hold the hypervisor (`ROUND_VM_TAG`)
 
