@@ -1,7 +1,8 @@
 name: Lab machine
 
 # One run gives one throwaway Ubuntu 24.04 machine on the tailnet, as
-# `lab-host: ubuntu@<FQDN>` in the log and the job summary. Nothing tears it
+# `lab-host: ubuntu@<FQDN>` in the log and the job summary, from the image
+# /ephemeral-ci/spill/LabImageId names. Nothing tears it
 # down: the spill reaper terminates it once it is 8 hours old (scripts/reap.sh).
 #
 # workflow_dispatch only: every run costs money.

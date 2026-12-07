@@ -109,7 +109,7 @@ fn launches_one_on_demand_lab_from_the_spill_template() {
         "LaunchTemplateName=ephemeral-ci-spill,Version=$Latest"
     );
     assert_eq!(lab.launch_arg("--instance-type"), "m7i.xlarge");
-    assert_eq!(lab.launch_arg("--image-id"), "ami-canonical");
+    assert_eq!(lab.launch_arg("--image-id"), "ami-lab");
     assert_eq!(lab.launch_arg("--subnet-id"), "subnet-a");
     assert_eq!(lab.launch_arg("--security-group-ids"), "sg-1");
     assert_eq!(
@@ -147,6 +147,49 @@ fn launches_one_on_demand_lab_from_the_spill_template() {
         "ephemeral-ci:repo",
     ] {
         assert!(!argv.contains(never), "{never} in {argv}");
+    }
+}
+
+#[test]
+fn the_lab_image_parameter_names_the_image_and_canonicals_is_not_read() {
+    let lab = Lab::new("labimage");
+    let out = lab.run();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lab.launch_arg("--image-id"), "ami-lab");
+    let calls = lab.read("aws-argv");
+    assert!(!calls.contains("/aws/service/canonical/"), "{calls}");
+}
+
+#[test]
+fn the_value_canonical_launches_the_image_canonicals_parameter_returns() {
+    let mut lab = Lab::new("canonical");
+    lab.set("STUB_LAB_IMAGE", "canonical");
+    let out = lab.run();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lab.launch_arg("--image-id"), "ami-canonical");
+}
+
+#[test]
+fn a_missing_or_unusable_lab_image_is_refused_before_any_launch_or_tailnet_call() {
+    for (i, value) in ["", "ami-", "latest", "Canonical", "ami-a b"]
+        .iter()
+        .enumerate()
+    {
+        let mut lab = Lab::new(&format!("noimage{i}"));
+        lab.set("STUB_LAB_IMAGE", value);
+        let out = lab.run();
+        let said = text(&out);
+        assert!(!out.status.success(), "{value:?}: {said}");
+        for want in ["LabImageId", "terraform apply", "infra/terraform"] {
+            assert!(said.contains(want), "{value:?}: {want} not in {said}");
+        }
+        let calls = lab.read("aws-argv");
+        assert!(!calls.contains("run-instances"), "{value:?}: {calls}");
+        assert!(
+            !calls.contains("/aws/service/canonical/"),
+            "{value:?}: {calls}"
+        );
+        assert_eq!(lab.read("curl-argv"), "", "{value:?}");
     }
 }
 
@@ -328,16 +371,54 @@ fn a_waiter_error_is_not_retried() {
 }
 
 #[test]
-fn a_waiter_still_blocked_at_the_deadline_is_ended_and_the_instance_terminated() {
-    for waiter in ["ec2 wait", "ssm wait"] {
-        let mut lab = Lab::new(&format!("deadline-{}", &waiter[..3]));
-        lab.set("STUB_WAITER_BLOCKS", waiter);
+fn a_call_still_blocked_at_the_deadline_is_ended_and_the_instance_terminated() {
+    for (call, step) in [
+        ("ssm send-command", "send the join check"),
+        ("ssm wait", "wait for the join check"),
+    ] {
+        let mut lab = Lab::new(&format!("deadline-{}", &call[4..]));
+        lab.set("STUB_WAITER_BLOCKS", call);
         lab.set("LAB_JOIN_DEADLINE_SECONDS", "1");
         let out = lab.run();
-        assert!(!out.status.success(), "{waiter}: {}", text(&out));
+        assert!(!out.status.success(), "{call}: {}", text(&out));
         assert!(text(&out).contains("tailnet join"), "{}", text(&out));
+        assert!(text(&out).contains(step), "{step}: {}", text(&out));
         assert!(lab.read("terminated").contains("--instance-ids i-lab"));
     }
+}
+
+#[test]
+fn the_report_waits_on_the_join_and_not_on_the_ec2_status_checks() {
+    let lab = Lab::new("nostatus");
+    let out = lab.run();
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("lab-host:"), "{}", text(&out));
+    let calls = lab.read("aws-argv");
+    assert!(!calls.contains("instance-status-ok"), "{calls}");
+}
+
+#[test]
+fn the_join_check_is_sent_again_until_the_ssm_agent_has_registered() {
+    let mut lab = Lab::new("agentlate");
+    let late = lab.dir.join("late").display().to_string();
+    lab.set("STUB_AGENT_LATE", &late);
+    let out = lab.run();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lab.read("aws-argv").matches("ssm send-command").count(), 2);
+    assert_eq!(lab.read("terminated"), "");
+}
+
+#[test]
+fn an_ssm_agent_that_never_registers_fails_the_send_and_terminates_the_instance() {
+    let mut lab = Lab::new("agentabsent");
+    lab.set("STUB_AGENT_ABSENT", "1");
+    lab.set("LAB_JOIN_DEADLINE_SECONDS", "1");
+    let out = lab.run();
+    assert!(!out.status.success(), "{}", text(&out));
+    for want in ["send the join check", "InvalidInstanceId"] {
+        assert!(text(&out).contains(want), "{want}: {}", text(&out));
+    }
+    assert!(lab.read("terminated").contains("--instance-ids i-lab"));
 }
 
 /// Runs the launch's user-data and then the lab-join document's commands, as

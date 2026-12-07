@@ -9,7 +9,8 @@ Terraform for what ephemeral-ci's retired CDK stacks (`EphemeralCiSpill`,
 What `ssm.tf` and `testenv-resume.tf` declare was never in a CDK stack:
 Terraform created it.
 
-A lab is launched by the lab workflow and is not a Terraform resource.
+A lab is launched by the lab workflow and is not a Terraform resource, nor is
+its image; `ssm.tf` declares the parameter that names the image.
 
 | Root | Runs as | State key |
 | --- | --- | --- |
