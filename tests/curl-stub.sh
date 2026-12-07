@@ -8,7 +8,10 @@
 #   STUB_RUN_{N}          JSON for GET /repos/{o}/{r}/actions/runs/{N}
 #   STUB_RUNNERS          JSON for GET https://api.github.com/.../runners
 #   STUB_FAIL_URL         ERE; matching URLs exit 6 (connection failure)
+#   STUB_HTTP500_URL      ERE; matching URLs answer HTTP 500
+#   STUB_ARGV             Path to append each request's arguments (one per line)
 #   STUB_DESTROYED        Path to append destroyed VMIDs (one per line)
+[ -n "${STUB_ARGV:-}" ] && echo "$*" >> "$STUB_ARGV"
 url=""; method=GET; output_file=""; write_out=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,6 +40,12 @@ respond() {
   fi
   exit 0
 }
+
+if [ -n "${STUB_HTTP500_URL:-}" ] && [[ $url =~ $STUB_HTTP500_URL ]]; then
+  [ -n "$output_file" ] && printf '{"errors": "stub internal error"}\n' > "$output_file"
+  [ "$write_out" = '%{http_code}' ] && printf 500
+  exit 0
+fi
 
 # Owning-run check. Must precede the runners route: both live on
 # api.github.com and the runners route is a catch-all.
