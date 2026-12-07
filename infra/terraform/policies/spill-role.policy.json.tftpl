@@ -26,6 +26,26 @@
     },
     {
       "Action": "ec2:RunInstances",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/spill:owner": "ephemeral-ci"
+        },
+        "Null": {
+          "aws:RequestTag/ephemeral-ci:lab": "false"
+        },
+        "StringLike": {
+          "ec2:InstanceType": [
+            "m7i.*",
+            "c7i.*",
+            "c8i.*"
+          ]
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:ec2:us-west-2:189923011121:instance/*"
+    },
+    {
+      "Action": "ec2:RunInstances",
       "Effect": "Allow",
       "Resource": [
         "arn:aws:ec2:us-west-2:189923011121:volume/*",
@@ -120,6 +140,14 @@
         "arn:aws:ssm:us-west-2:189923011121:parameter/ephemeral-ci/spill",
         "arn:aws:ssm:us-west-2:189923011121:parameter/ephemeral-ci/spill/*"
       ]
+    },
+    {
+      "Action": [
+        "ssm:GetParameters",
+        "ssm:GetParameter"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:ssm:us-west-2::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
     },
     {
       "Action": "iam:PassRole",

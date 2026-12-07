@@ -206,20 +206,23 @@ for r in data.get("EvaluationResults", []):
     print(decision + "|" + action + "|" + missing)
 ')"
 
+    local verdict=PASS
     while IFS='|' read -r _decision _action _missing; do
         [ -n "$_decision" ] || continue
         if [ "$_decision" = "allowed" ]; then
             printf '  %-14s %s\n' "ALLOWED" "$_action"
         elif [ -n "$_missing" ]; then
+            verdict=FAIL
             printf '  %-14s %s  [missing context: %s]\n' "INCONCLUSIVE" "$_action" "$_missing"
             INCONCLUSIVE_ACTIONS+=("$_action")
         else
+            verdict=FAIL
             printf '  %-14s %s\n' "DENIED" "$_action"
             FAILED_ACTIONS+=("$_action")
         fi
     done <<< "$parsed"
 
-    printf '\n'
+    printf '  %s\n\n' "$verdict"
 }
 
 # Helper: build simulation JSON using Python to avoid quoting hazards.
@@ -411,6 +414,25 @@ run_sim "iam:PassRole (instance role)" "$(_sim_json \
     "$INSTANCE_ROLE_ARN" \
     -- \
     "iam:PassedToService|string|ec2.amazonaws.com")"
+
+# 11. Lab launch: ec2:RunInstances on instance with the ephemeral-ci:lab tag and
+#     no vmtoken. m7i is outside the runner statement of step 7, so only the lab
+#     statement can allow this.
+run_sim "lab launch: ec2:RunInstances on instance (lab tag + m7i)" "$(_sim_json \
+    ec2:RunInstances \
+    -- \
+    "$_INSTANCE" \
+    -- \
+    "aws:RequestTag/spill:owner|string|ephemeral-ci" \
+    "aws:RequestTag/ephemeral-ci:lab|string|true" \
+    "ec2:InstanceType|string|m7i.xlarge")"
+
+# 12. Lab image: Canonical's public parameter (no account id in its ARN).
+run_sim "lab image: ssm:GetParameters / GetParameter on Canonical's Ubuntu 24.04 AMI" "$(_sim_json \
+    ssm:GetParameters \
+    ssm:GetParameter \
+    -- \
+    "arn:aws:ssm:${REGION}::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id")"
 
 # ── Resource-tag verification ────────────────────────────────────────────────
 #

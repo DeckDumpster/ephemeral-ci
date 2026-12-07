@@ -74,6 +74,13 @@ fi
 grep -q 'ssm:GetParametersByPath' "$ARGV" \
     && ok "check-spill-permissions: simulates ssm:GetParametersByPath" || ko "check-spill-permissions: no GetParametersByPath simulation"
 
+grep -q '"ec2:RunInstances"\].*aws:RequestTag/ephemeral-ci:lab.*m7i\.xlarge' "$ARGV" \
+    && ok "check-spill-permissions: simulates the lab launch" || ko "check-spill-permissions: no lab launch simulation"
+grep -q '"ssm:GetParameters", "ssm:GetParameter"\].*::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id' "$ARGV" \
+    && ok "check-spill-permissions: simulates the Canonical image parameter read" || ko "check-spill-permissions: no image parameter simulation"
+grep -A2 -F '[lab launch' <<<"$out" | grep -q '^  FAIL$' \
+    && ok "check-spill-permissions: a denied group is reported FAIL" || ko "check-spill-permissions: no FAIL verdict on a denied group"
+
 # ── test-reap.sh (online section) reads the same way ─────────────────────────
 grep -q 'spill_params_load' "$DIR/test-reap.sh" && ok "test-reap: loads ids through spill-params.sh" || ko "test-reap: does not use spill-params.sh"
 
