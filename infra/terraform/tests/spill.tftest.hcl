@@ -146,6 +146,7 @@ run "spill_scripts_read_ids_from_ssm_parameters" {
     condition = toset(keys(aws_ssm_parameter.spill)) == toset([
       "SubnetIds", "SecurityGroupId", "LaunchTemplateId", "LaunchTemplateName",
       "InstanceProfileName", "DeliverDocumentName", "DiagnoseDocumentName",
+      "LabJoinDocumentName",
     ])
     error_message = "every id the spill scripts read must be an SSM parameter"
   }
@@ -269,6 +270,20 @@ run "spill_role_launches_a_lab_instance" {
       })
     )
     error_message = "the runner launch statement (vmtoken, c7i/c8i) must be unchanged"
+  }
+}
+
+run "spill_role_waits_for_a_lab_to_join" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for want in [
+        jsonencode({ Action = "ssm:SendCommand", Effect = "Allow", Resource = "arn:aws:ssm:us-west-2:189923011121:document/ephemeral-ci-lab-join" }),
+        jsonencode({ Action = "ec2:DescribeInstanceStatus", Effect = "Allow", Resource = "*" }),
+      ] : contains([for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)], want)
+    ])
+    error_message = "the spill role must send the lab-join document and read instance status"
   }
 }
 

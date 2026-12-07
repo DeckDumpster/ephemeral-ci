@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stub curl for tests/reap.rs. Routes on the URL and answers from STUB_*
+# Stub curl for tests/reap.rs and tests/lab.rs. Routes on the URL and answers from STUB_*
 # environment variables; no hypervisor or network required.
 #
 #   STUB_VM_LIST          JSON for GET /nodes/{node}/qemu
@@ -11,7 +11,10 @@
 #   STUB_HTTP500_URL      ERE; matching URLs answer HTTP 500
 #   STUB_ARGV             Path to append each request's arguments (one per line)
 #   STUB_DESTROYED        Path to append destroyed VMIDs (one per line)
+#   STUB_STDIN            Path to write what a `name@-` argument reads from stdin
+# The Tailscale API answers its OAuth token and auth-key requests.
 [ -n "${STUB_ARGV:-}" ] && echo "$*" >> "$STUB_ARGV"
+[ -n "${STUB_STDIN:-}" ] && [[ " $* " == *"@- "* ]] && cat > "$STUB_STDIN"
 url=""; method=GET; output_file=""; write_out=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,6 +40,8 @@ respond() {
     [ "$write_out" = '%{http_code}' ] && printf 200
   else
     printf '%s\n' "$1"
+    # tailnet.sh asks for the status code on the line after the body.
+    [[ $write_out == *http_code* ]] && printf 200
   fi
   exit 0
 }
@@ -54,6 +59,14 @@ if [[ $url =~ /repos/[^/]+/[^/]+/actions/runs/([0-9]+)$ ]]; then
   [ -n "${!key+x}" ] && respond "${!key}"
   echo "curl: (22) not found" >&2
   exit 22
+fi
+
+if [[ $url == */api/v2/oauth/token ]]; then
+  respond '{"access_token": "stub-access-token"}'
+fi
+
+if [[ $url == */api/v2/tailnet/-/keys ]]; then
+  respond '{"key": "tskey-auth-stubminted"}'
 fi
 
 if [[ $url == *api.github.com* ]]; then

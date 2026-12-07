@@ -15,6 +15,7 @@ locals {
     InstanceProfileName  = aws_iam_instance_profile.spill.name
     DeliverDocumentName  = aws_ssm_document.deliver_runner_token.name
     DiagnoseDocumentName = aws_ssm_document.diagnose_runner.name
+    LabJoinDocumentName  = aws_ssm_document.lab_join.name
   }
 }
 

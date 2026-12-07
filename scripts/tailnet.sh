@@ -52,9 +52,11 @@ except Exception:
 _tailnet_access_token() {
     : "${TS_OAUTH_CLIENT_ID:?TS_OAUTH_CLIENT_ID is not set}"
     : "${TS_OAUTH_SECRET:?TS_OAUTH_SECRET is not set}"
-    _tailnet_curl "OAuth token request" "${TAILNET_API}/api/v2/oauth/token" \
+    # The secret reaches curl on stdin, so it is in no process's argument list.
+    printf '%s' "$TS_OAUTH_SECRET" \
+        | _tailnet_curl "OAuth token request" "${TAILNET_API}/api/v2/oauth/token" \
         --data-urlencode "client_id=${TS_OAUTH_CLIENT_ID}" \
-        --data-urlencode "client_secret=${TS_OAUTH_SECRET}" \
+        --data-urlencode "client_secret@-" \
         --data-urlencode "grant_type=client_credentials" \
         | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
 }

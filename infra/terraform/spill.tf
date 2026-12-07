@@ -196,6 +196,15 @@ resource "aws_ssm_document" "diagnose_runner" {
   content         = file("${path.module}/documents/diagnose-runner.json")
 }
 
+# Run by the lab workflow (src/bin/lab-launch.rs): it blocks on the instance's
+# first boot, so `ssm wait command-executed` is the wait for the tailnet join.
+resource "aws_ssm_document" "lab_join" {
+  name            = "ephemeral-ci-lab-join"
+  document_type   = "Command"
+  document_format = "JSON"
+  content         = file("${path.module}/documents/lab-join.json")
+}
+
 # The first spot request in an account needs AWSServiceRoleForEC2Spot and the
 # spill role may not create it (sp-k9fhgr). An account holds at most one.
 resource "aws_iam_service_linked_role" "spot" {
@@ -214,6 +223,7 @@ locals {
     launch_template_id     = aws_launch_template.spill.id
     deliver_document_name  = aws_ssm_document.deliver_runner_token.name
     diagnose_document_name = aws_ssm_document.diagnose_runner.name
+    lab_join_document_name = aws_ssm_document.lab_join.name
     instance_role_arn      = aws_iam_role.instance.arn
     staging_bucket_arn     = aws_s3_bucket.round_ami_staging.arn
     oidc_provider_arn      = aws_iam_openid_connect_provider.github.arn

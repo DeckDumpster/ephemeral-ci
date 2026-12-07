@@ -96,6 +96,16 @@
       "Resource": "arn:aws:ssm:us-west-2:189923011121:document/${diagnose_document_name}"
     },
     {
+      "Action": "ssm:SendCommand",
+      "Effect": "Allow",
+      "Resource": "arn:aws:ssm:us-west-2:189923011121:document/${lab_join_document_name}"
+    },
+    {
+      "Action": "ec2:DescribeInstanceStatus",
+      "Effect": "Allow",
+      "Resource": "*"
+    },
+    {
       "Action": "ec2:GetConsoleOutput",
       "Condition": {
         "StringEquals": {
