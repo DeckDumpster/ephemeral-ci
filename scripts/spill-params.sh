@@ -8,7 +8,7 @@
 #
 # Names match the former EphemeralCiSpill stack outputs: SubnetIds,
 # SecurityGroupId, LaunchTemplateId, LaunchTemplateName, InstanceProfileName,
-# DeliverDocumentName, DiagnoseDocumentName.
+# DeliverDocumentName, DiagnoseDocumentName, and LabJoinDocumentName.
 
 SPILL_PARAMS_PATH="/ephemeral-ci/spill/"
 SPILL_PARAMS=""

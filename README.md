@@ -88,6 +88,11 @@ A hand-launched lab instance is tagged `spill:owner=ephemeral-ci` and
 its next pass if it is stopped.
 Without the lab tag it is an orphan and goes after 15 minutes.
 
+The `Lab machine` workflow (`lab.yml`, dispatched with `ssh-public-key`) launches
+such a lab from Canonical's Ubuntu 24.04 image and joins it to the tailnet; its
+log and job summary print `lab-host: ubuntu@<FQDN>`. It needs the
+`ephemeral-ci-lab-join` document and its grants from `infra/terraform` applied.
+
 **EC2 spill costs money.** On-demand `c7i.2xlarge` in us-west-2 is roughly
 $0.40/hr; spot is about a third of that and is the default, falling back to
 on-demand when spot is refused. A spot reclaim mid-job ends that job red with no
@@ -158,6 +163,7 @@ the shared reader.
 | `/ephemeral-ci/spill/InstanceProfileName` | the instance profile |
 | `/ephemeral-ci/spill/DeliverDocumentName` | SSM document that delivers the runner token |
 | `/ephemeral-ci/spill/DiagnoseDocumentName` | SSM document `ec2-diag.sh` runs |
+| `/ephemeral-ci/spill/LabJoinDocumentName` | SSM document the lab launch waits on |
 
 #### Round VMs hold the hypervisor (`ROUND_VM_TAG`)
 

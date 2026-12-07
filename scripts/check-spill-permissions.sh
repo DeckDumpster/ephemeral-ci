@@ -308,6 +308,7 @@ esac
 # 1. Describe and read-only actions — resource: *, no conditions
 run_sim "describe / read-only (resource: *)" "$(_sim_json \
     ec2:DescribeInstances \
+    ec2:DescribeInstanceStatus \
     ec2:DescribeImages \
     ec2:DescribeVolumes \
     ssm:GetCommandInvocation \
@@ -327,6 +328,12 @@ run_sim "ssm:SendCommand on document" "$(_sim_json \
     ssm:SendCommand \
     -- \
     "$_SSM_DOC")"
+
+# The lab workflow's join check. The document name is pinned in spill.tf.
+run_sim "ssm:SendCommand on the lab-join document" "$(_sim_json \
+    ssm:SendCommand \
+    -- \
+    "arn:aws:ssm:${REGION}:${ACCOUNT}:document/ephemeral-ci-lab-join")"
 
 # 5. ssm:SendCommand on EC2 instance — condition: aws:ResourceTag/spill:owner
 #    aws:ResourceTag is the global key; ec2:ResourceTag is NOT populated for

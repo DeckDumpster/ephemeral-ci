@@ -1,0 +1,63 @@
+name: Lab machine
+
+# One run gives one throwaway Ubuntu 24.04 machine on the tailnet, as
+# `lab-host: ubuntu@<FQDN>` in the log and the job summary. Nothing tears it
+# down: the spill reaper terminates it once it is 8 hours old (scripts/reap.sh).
+#
+# workflow_dispatch only: every run costs money.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ssh-public-key:
+        description: One OpenSSH public key line, admitted for the ubuntu user.
+        required: true
+        type: string
+      instance-type:
+        description: EC2 instance type (the spill role allows m7i, c7i, c8i).
+        type: string
+        default: m7i.xlarge
+      name:
+        description: Tailnet hostname; lowercase, digits and hyphens, not spill-*.
+        type: string
+        default: spira-idle-lab
+
+permissions:
+  contents: read
+  id-token: write   # OIDC token for assuming the AWS spill role
+
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LAB_SSH_PUBLIC_KEY: ${{ inputs.ssh-public-key }}
+      LAB_INSTANCE_TYPE: ${{ inputs.instance-type }}
+      LAB_NAME: ${{ inputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Refuses a bad input before any AWS or tailnet call, the role included.
+      - name: Check the inputs
+        run: cargo run --locked --quiet --bin lab-launch -- --check
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_SPILL_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Launch the lab and wait for it to join the tailnet
+        id: lab
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: cargo run --locked --quiet --bin lab-launch
+
+      # The launch step terminates its own failures; a cancelled run kills it
+      # before it can.
+      - name: Terminate the instance of a cancelled run
+        if: cancelled() && steps.lab.outputs.instance-id != ''
+        env:
+          INSTANCE_ID: ${{ steps.lab.outputs.instance-id }}
+        run: aws ec2 terminate-instances --region us-west-2 --instance-ids "$INSTANCE_ID"
