@@ -287,3 +287,31 @@ run "idle_lab_is_not_replaced_by_a_newer_canonical_image" {
     error_message = "ignore_changes must hold the AMI the lab was installed on"
   }
 }
+
+# A stopped instance gives up its public IP, and the provider reads that back as
+# associate_public_ip_address = false. These two runs share a state of their own.
+run "idle_lab_stopped_state" {
+  command   = apply
+  state_key = "idle_lab_stopped"
+
+  module {
+    source = "./tests/idle_lab_stopped"
+  }
+
+  assert {
+    condition     = aws_instance.idle_lab.associate_public_ip_address == false
+    error_message = "the state must record no public IP, or the next run proves nothing"
+  }
+}
+
+# The mock plans no replacements, so assert there is no diff on the attribute:
+# the real provider replaces the instance for any change to it.
+run "idle_lab_stopped_is_not_replaced" {
+  command   = plan
+  state_key = "idle_lab_stopped"
+
+  assert {
+    condition     = aws_instance.idle_lab.associate_public_ip_address == false
+    error_message = "a stopped lab must plan no change to associate_public_ip_address, which replaces the instance"
+  }
+}

@@ -42,10 +42,11 @@ resource "aws_instance" "idle_lab" {
     "spill:owner" = "ephemeral-ci"
   }
 
-  # The parameter names Canonical's newest image; a newer one must not replace
-  # an installed lab.
+  # Either change would replace an installed lab. The parameter names Canonical's
+  # newest image. A stopped lab has no public IP, which the provider reads back
+  # as associate_public_ip_address = false; a start assigns one again.
   lifecycle {
-    ignore_changes = [ami]
+    ignore_changes = [ami, associate_public_ip_address]
   }
 }
 
