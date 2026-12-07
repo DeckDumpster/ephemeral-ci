@@ -643,3 +643,26 @@ fn runner_tag_outranks_the_lab_tag() {
     assert!(err.contains("runner busy — keeping"), "{err}");
     assert!(!err.contains("lab spira-idle-lab"), "{err}");
 }
+
+/// The same Name tag does not make a runner into an age-only builder.
+#[test]
+fn runner_named_like_a_builder_is_judged_as_a_runner() {
+    let mut h = Host::new("buildernamedrunner");
+    h.spill_instance(
+        "running",
+        1800,
+        &[
+            ("Name", "ephemeral-ci-runner"),
+            ("ephemeral-ci:runner", "ci-spira-900201-1"),
+        ],
+    );
+    h.set(
+        "STUB_RUNNERS",
+        r#"{"runners": [{"name": "ci-spira-900201-1", "busy": true, "status": "online"}]}"#,
+    );
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(r.status.success(), "{err}");
+    assert!(h.terminated().is_empty(), "{err}");
+    assert!(err.contains("runner busy — keeping"), "{err}");
+}

@@ -84,7 +84,8 @@ EC2 runners from this run (default 4); the reaper terminates any instance older
 than 8 hours.
 
 A hand-launched lab instance is tagged `spill:owner=ephemeral-ci` and
-`ephemeral-ci:lab=<name>`. The reaper keeps it for 8 hours, then terminates it.
+`ephemeral-ci:lab=<name>`. The reaper terminates it once it is 8 hours old, or on
+its next pass if it is stopped.
 Without the lab tag it is an orphan and goes after 15 minutes.
 
 **EC2 spill costs money.** On-demand `c7i.2xlarge` in us-west-2 is roughly
