@@ -21,6 +21,10 @@
 # a licence: VM_EPOCH=0 resolves to 1970, making every VM past the cutoff
 # regardless of reality. "I cannot tell how old this is" must mean skip.
 #
+# A pass has two legs, Proxmox and EC2 spill. Each runs whatever happened in
+# the other, a leg that cannot enumerate destroys nothing in its own domain,
+# and the pass exits non-zero naming every leg that failed (sp-umzy1e).
+#
 # Transport: Proxmox HTTP API with an API token, not the qm CLI. The pveum
 # grant is scoped to /pool/ephemeral-ci so the token can only see the
 # template and live clones, not any other VMs on the host. GET /nodes/qemu
@@ -280,6 +284,8 @@ if "$DRY_RUN"; then
     echo "reap.sh: DRY RUN — max-age-hours=$MAX_AGE_HOURS cutoff=$(date -d "@$CUTOFF" --iso-8601=seconds 2>/dev/null || date -r "$CUTOFF" '+%Y-%m-%dT%H:%M:%S')" >&2
 fi
 
+proxmox_leg() {
+
 # Read the template's meta.ctime once. Proxmox copies the meta field verbatim
 # from the template at clone time, so a clone's meta.ctime is the template's
 # creation time, not the clone's own. A VM whose meta.ctime equals the
@@ -298,18 +304,18 @@ EOF
 fi
 
 # Enumerate runner VMs via the Proxmox API.
-# A failure here is a hard error: we cannot reap safely if we cannot enumerate.
+# A failure here fails this leg: we cannot reap safely if we cannot enumerate.
 # The pveum grant is scoped to /pool/ephemeral-ci so this only sees the
 # template and live clones; the gh-runner-* name filter is still required
 # because the template itself is in the pool and must never be reaped.
 QEMU_LIST=""
 if ! pvapi GET "/nodes/${PVE_NODE}/qemu"; then
     echo "reap.sh: failed to enumerate VMs from Proxmox API" >&2
-    exit 1
+    return 1
 fi
 if [[ "${PVAPI_STATUS:-}" != 2* ]]; then
-    echo "reap.sh: failed to enumerate VMs from Proxmox API (HTTP ${PVAPI_STATUS:-})" >&2
-    exit 1
+    echo "reap.sh: failed to enumerate VMs from Proxmox API (HTTP ${PVAPI_STATUS:-}): ${PVAPI_BODY}" >&2
+    return 1
 fi
 QEMU_LIST="$PVAPI_BODY"
 
@@ -546,13 +552,15 @@ else
     echo "reap.sh: done — destroyed $reaped VM(s), kept $skipped" >&2
 fi
 
-# Exit non-zero when any VM was skipped for unknown age so the calling
+# Fail the leg when any VM was skipped for unknown age so the calling
 # workflow surfaces the anomaly. Reaping something is not a success;
 # failing to determine age and skipping is a warning that demands attention.
 if [ "$unknown_age" -gt 0 ]; then
     echo "reap.sh: $unknown_age VM(s) had unknown age and were skipped — investigate" >&2
-    exit 1
+    return 1
 fi
+
+}  # end: proxmox_leg
 
 # ---------------------------------------------------------------------------
 # EC2 spill reaping
@@ -623,6 +631,8 @@ except Exception:
 EOF
 }
 
+ec2_leg() {
+
 if ! command -v aws >/dev/null 2>&1; then
     echo "reap.sh: aws CLI not found; EC2 reaping skipped" >&2
 elif ! aws sts get-caller-identity >/dev/null 2>&1; then
@@ -634,7 +644,7 @@ ec2_skipped=0
 ec2_unknown_launch=0
 
 # Enumerate non-terminated instances carrying the spill tag.
-# A hard failure here (API error) is propagated as a script error: we cannot
+# A hard failure here (API error) fails this leg: we cannot
 # reap safely if we cannot enumerate, just as with the Proxmox section.
 EC2_LIST_JSON=""
 if ! EC2_LIST_JSON="$(aws ec2 describe-instances \
@@ -645,7 +655,7 @@ if ! EC2_LIST_JSON="$(aws ec2 describe-instances \
         --query 'Reservations[*].Instances[*].{id:InstanceId,state:State.Name,launch:LaunchTime,type:InstanceType,tags:Tags}' \
         --output json 2>&1)"; then
     echo "reap.sh: EC2 describe-instances failed: $EC2_LIST_JSON" >&2
-    exit 1
+    return 1
 fi
 
 # Flatten [[batch], [batch], ...] → [instance, ...]
@@ -711,7 +721,7 @@ PYEOF
         echo "reap.sh: terminating stale EC2 builder $EC2_IID (${EC2_AGE_HOURS}h, $EC2_COST)" >&2
         if aws ec2 terminate-instances \
                 --region "$SPILL_REGION" \
-                --instance-ids "$EC2_IID" >/dev/null 2>&1; then
+                --instance-ids "$EC2_IID" >/dev/null; then
             echo "reap.sh: EC2 builder $EC2_IID terminated" >&2
             (( ec2_reaped++ )) || true
         else
@@ -771,7 +781,7 @@ PYEOF
     echo "reap.sh: terminating EC2 instance $EC2_IID ($EC2_NAME, ${EC2_AGE_HOURS}h, $EC2_COST)" >&2
     if aws ec2 terminate-instances \
             --region "$SPILL_REGION" \
-            --instance-ids "$EC2_IID" >/dev/null 2>&1; then
+            --instance-ids "$EC2_IID" >/dev/null; then
         echo "reap.sh: EC2 instance $EC2_IID terminated" >&2
         REPO_SLUG="" GITHUB_RUN_ID="" rr_log_end reaper "$EC2_RUNNER_LABEL" "$EC2_IID"
         (( ec2_reaped++ )) || true
@@ -792,13 +802,14 @@ done < <(python3 -c \
 # no useful state.
 EC2_VOL_JSON=""
 ec2_vols_reaped=0
+ec2_vol_list_failed=0
 if EC2_VOL_JSON="$(aws ec2 describe-volumes \
         --region "$SPILL_REGION" \
         --filters \
             "Name=tag:spill:owner,Values=ephemeral-ci" \
             "Name=status,Values=available" \
         --query 'Volumes[*].{id:VolumeId,size:Size}' \
-        --output json 2>/dev/null)"; then
+        --output json)"; then
     while IFS= read -r _vol_line; do
         [ -z "$_vol_line" ] && continue
         _vol_id="$(python3 -c "import json,sys; print(json.loads(sys.argv[1]).get('id',''))" "$_vol_line")"
@@ -811,7 +822,7 @@ if EC2_VOL_JSON="$(aws ec2 describe-volumes \
         echo "reap.sh: deleting orphaned EBS volume $_vol_id (${_vol_gib} GiB)" >&2
         if aws ec2 delete-volume \
                 --region "$SPILL_REGION" \
-                --volume-id "$_vol_id" >/dev/null 2>&1; then
+                --volume-id "$_vol_id" >/dev/null; then
             echo "reap.sh: EBS volume $_vol_id deleted" >&2
             (( ec2_vols_reaped++ )) || true
         else
@@ -820,6 +831,9 @@ if EC2_VOL_JSON="$(aws ec2 describe-volumes \
     done < <(python3 -c \
         'import json,sys; [print(json.dumps(x)) for x in json.load(sys.stdin)]' \
         <<< "$EC2_VOL_JSON")
+else
+    echo "reap.sh: EC2 describe-volumes failed; no volume deleted" >&2
+    ec2_vol_list_failed=1
 fi
 
 # ---- Orphaned tailnet devices (tag:round-vm, spill-<vmtoken>) ----
@@ -879,7 +893,29 @@ fi
 
 if [ "$ec2_unknown_launch" -gt 0 ]; then
     echo "reap.sh: EC2: $ec2_unknown_launch instance(s) had unparseable launch time — investigate" >&2
-    exit 1
+    return 1
 fi
+[ "$ec2_vol_list_failed" -eq 0 ] || return 1
 
 fi  # end: aws CLI available block
+
+}  # end: ec2_leg
+
+# ---------------------------------------------------------------------------
+# Run both legs. Each is a subshell with errexit of its own, so neither a
+# refusal nor an unexpected command failure in one can stop the other. Calling
+# a leg from an `if` or `||` would switch errexit off inside it.
+# ---------------------------------------------------------------------------
+failed_legs=()
+for leg in Proxmox:proxmox_leg EC2:ec2_leg; do
+    set +e
+    ( set -e; "${leg#*:}" )
+    leg_rc=$?
+    set -e
+    [ "$leg_rc" -eq 0 ] || failed_legs+=("${leg%%:*}")
+done
+
+if [ "${#failed_legs[@]}" -gt 0 ]; then
+    echo "reap.sh: failed leg(s): ${failed_legs[*]}" >&2
+    exit 1
+fi

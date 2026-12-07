@@ -4,8 +4,9 @@
 //! test that asserts "kept" also includes a second VM that IS reaped, proving
 //! the reaper ran and made a decision.
 //!
-//! All API calls (Proxmox + GitHub) are answered by tests/curl-stub.sh on
-//! PATH. No hypervisor or network required.
+//! All API calls (Proxmox + GitHub) are answered by tests/curl-stub.sh and all
+//! AWS calls by tests/aws-stub.sh on PATH. No hypervisor, AWS account or
+//! network required.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -59,7 +60,9 @@ impl Host {
         let stub_dir = dir.join("stub");
         fs::create_dir_all(&stub_dir).unwrap();
         fs::copy(root.join("tests/curl-stub.sh"), stub_dir.join("curl")).unwrap();
+        fs::copy(root.join("tests/aws-stub.sh"), stub_dir.join("aws")).unwrap();
         // fs::copy keeps the mode bits.
+        let terminated = dir.join("terminated.txt");
         let destroyed = dir.join("destroyed.txt");
         let path = format!("{}:{}", stub_dir.display(), std::env::var("PATH").unwrap());
         let env = [
@@ -72,6 +75,7 @@ impl Host {
             ("GITHUB_TOKEN", "gh-test-token"),
             ("GH_REPO", "owner/repo"),
             ("STUB_RUNNERS", r#"{"runners": []}"#),
+            ("STUB_TERMINATED", terminated.to_str().unwrap()),
         ]
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -108,6 +112,28 @@ impl Host {
                 r#"{{"data": {{"name": "gh-runner-{vmid}", "meta": "creation-qemu=11.0.0,ctime={t}", "description": "runner=ci-spira-{run_id}-1 provision_time={t}"}}}}"#
             ),
         );
+    }
+
+    /// Plant one young, running spill instance whose owning run finished long
+    /// ago: the EC2 rules select it by early collection.
+    fn orphan_instance(&mut self) {
+        let launch = iso(now() - 600);
+        self.set(
+            "STUB_EC2_INSTANCES",
+            format!(
+                r#"[[{{"id": "i-orphan", "state": "running", "launch": "{launch}", "type": "c7i.4xlarge", "tags": [{{"Key": "ephemeral-ci:runner", "Value": "ci-deckdumpster-900100-1"}}]}}]]"#
+            ),
+        );
+        let finished = iso(now() - 3600);
+        self.set(
+            "STUB_RUN_900100",
+            format!(r#"{{"status": "completed", "updated_at": "{finished}"}}"#),
+        );
+        self.set("GH_ORG", "DeckDumpster");
+    }
+
+    fn terminated(&self) -> String {
+        fs::read_to_string(self.dir.join("terminated.txt")).unwrap_or_default()
     }
 
     fn run(&self, max_age_hours: u32) -> Output {
@@ -338,4 +364,115 @@ fn run_finished_inside_grace_is_kept() {
         h.reaped().contains("310"),
         "with the grace window closed the finished run must license the reap"
     );
+}
+
+/// A hypervisor outage must not keep an orphaned EC2 runner alive.
+#[test]
+fn unreachable_proxmox_does_not_stop_the_ec2_leg() {
+    let mut h = Host::new("pvedown");
+    h.orphan_instance();
+    h.set("STUB_FAIL_URL", "/qemu$");
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(h.terminated().contains("i-orphan"), "{err}");
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("curl: (6) Could not resolve host"), "{err}");
+    assert!(
+        err.contains("failed to enumerate VMs from Proxmox API"),
+        "{err}"
+    );
+    assert!(err.contains("failed leg(s): Proxmox\n"), "{err}");
+    assert!(h.reaped().is_empty());
+}
+
+#[test]
+fn proxmox_http_error_does_not_stop_the_ec2_leg() {
+    let mut h = Host::new("pve500");
+    h.orphan_instance();
+    h.set("STUB_HTTP500_URL", "/qemu$");
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(h.terminated().contains("i-orphan"), "{err}");
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("(HTTP 500)"), "{err}");
+    assert!(err.contains("stub internal error"), "{err}");
+    assert!(err.contains("failed leg(s): Proxmox\n"), "{err}");
+    assert!(h.reaped().is_empty());
+}
+
+#[test]
+fn unknown_age_vm_does_not_stop_the_ec2_leg() {
+    let mut h = Host::new("noageec2");
+    h.orphan_instance();
+    h.set("STUB_VM_LIST", runner_list(205));
+    h.set(
+        "STUB_VM_205_CONFIG",
+        r#"{"data": {"name": "gh-runner-205", "meta": ""}}"#,
+    );
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(h.terminated().contains("i-orphan"), "{err}");
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("VM 205"), "{err}");
+    assert!(err.contains("failed leg(s): Proxmox\n"), "{err}");
+    assert!(h.reaped().is_empty());
+}
+
+#[test]
+fn ec2_describe_failure_does_not_hide_the_proxmox_reap() {
+    let mut h = Host::new("ec2down");
+    h.set_age(206, now() - 9 * 3600);
+    h.set("STUB_VM_LIST", runner_list(206));
+    h.set("STUB_EC2_INSTANCES", "[]");
+    h.set("STUB_AWS_FAIL", "describe-instances");
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(h.reaped().contains("206"), "{err}");
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("stub describe-instances refused"), "{err}");
+    assert!(err.contains("failed leg(s): EC2\n"), "{err}");
+}
+
+/// A volume listing that fails is not "no orphaned volumes".
+#[test]
+fn ec2_volume_listing_failure_exits_nonzero() {
+    let mut h = Host::new("voldown");
+    h.set("STUB_EC2_INSTANCES", "[]");
+    h.set("STUB_AWS_FAIL", "describe-volumes");
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("stub describe-volumes refused"), "{err}");
+    assert!(err.contains("failed leg(s): EC2\n"), "{err}");
+}
+
+#[test]
+fn failed_terminate_keeps_the_aws_error() {
+    let mut h = Host::new("termfail");
+    h.orphan_instance();
+    h.set("STUB_AWS_FAIL", "terminate-instances");
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(err.contains("stub terminate-instances refused"), "{err}");
+}
+
+#[test]
+fn both_legs_failing_are_both_named() {
+    let mut h = Host::new("bothdown");
+    h.set("STUB_FAIL_URL", "/qemu$");
+    h.set("STUB_EC2_INSTANCES", "[]");
+    h.set("STUB_AWS_FAIL", "describe-instances");
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(!r.status.success(), "{err}");
+    assert!(err.contains("failed leg(s): Proxmox EC2\n"), "{err}");
+}
+
+#[test]
+fn clean_pass_with_nothing_to_reap_exits_zero() {
+    let mut h = Host::new("clean");
+    h.set("STUB_EC2_INSTANCES", "[]");
+    let r = h.run(8);
+    assert!(r.status.success(), "{}", stderr(&r));
+    assert!(h.terminated().is_empty());
 }

@@ -99,9 +99,9 @@ jobs:
              && [ -n "${{ inputs.max-age-hours }}" ]; then
             args+=(--max-age-hours "${{ inputs.max-age-hours }}")
           fi
-          # reap.sh writes its report to stderr and exits non-zero only when a
-          # VM's age could not be determined. Capture both so the step below can
-          # tell "reaped nothing" from "reaped something".
+          # reap.sh writes its report to stderr and exits non-zero when either
+          # its Proxmox leg or its EC2 leg failed. Capture the report so the
+          # step below can tell "reaped nothing" from "reaped something".
           set +e
           bash scripts/reap.sh "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/reap.log"
           rc=${PIPESTATUS[0]}
