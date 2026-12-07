@@ -573,7 +573,10 @@ fi
 # run has finished (early collection) or when the instance exceeds
 # MAX_AGE_HOURS. Instances whose runner is currently busy are kept.
 #
-# An instance without the ephemeral-ci:runner tag is an orphan by
+# An instance tagged ephemeral-ci:lab=<name> and no ephemeral-ci:runner is a
+# lab: judged on MAX_AGE_HOURS alone, with no GitHub check.
+#
+# An instance with neither tag is an orphan by
 # construction (provision.sh tags at launch) and is terminated once older than
 # UNTAGGED_GRACE_MINUTES (default 15), not MAX_AGE_HOURS.
 #
@@ -700,6 +703,11 @@ PYEOF
     EC2_TYPE="$(python3     -c "import json,sys; print(json.loads(sys.argv[1]).get('type',''))"   "$_ec2_line")"
     EC2_NAME="$(_ec2_tag Name)"
     EC2_RUNNER_LABEL="$(_ec2_tag "ephemeral-ci:runner")"
+    # The runner tag outranks the lab tag. EC2_WHO is how the log names it.
+    EC2_LAB=""
+    [ -n "$EC2_RUNNER_LABEL" ] || EC2_LAB="$(_ec2_tag "ephemeral-ci:lab")"
+    EC2_WHO="$EC2_NAME"
+    [ -z "$EC2_LAB" ] || EC2_WHO="lab $EC2_LAB"
 
     EC2_LAUNCH_EPOCH="$(_ec2_launch_epoch "$EC2_LAUNCH")"
 
@@ -717,7 +725,7 @@ PYEOF
     # AMI-builder instances (Name=ephemeral-ci-runner): age cutoff only.
     # Builder instances do not register a GitHub runner so busy/run checks
     # do not apply.
-    if [ "$EC2_NAME" = "ephemeral-ci-runner" ]; then
+    if [ "$EC2_NAME" = "ephemeral-ci-runner" ] && [ -z "$EC2_RUNNER_LABEL$EC2_LAB" ]; then
         if [ "$EC2_LAUNCH_EPOCH" -gt "$CUTOFF" ]; then
             echo "reap.sh: EC2 builder $EC2_IID (${EC2_AGE_HOURS}h, $EC2_COST): within age cutoff — keeping" >&2
             (( ec2_skipped++ )) || true
@@ -745,7 +753,7 @@ PYEOF
     # pool; the guest powers itself off when its job ends), and its EBS
     # volumes keep billing. Terminate at any age; no busy or age check.
     if [ "$EC2_STATE" = "stopped" ]; then
-        echo "reap.sh: EC2 $EC2_IID ($EC2_NAME, ${EC2_AGE_HOURS}h): stopped — terminating regardless of age" >&2
+        echo "reap.sh: EC2 $EC2_IID ($EC2_WHO, ${EC2_AGE_HOURS}h): stopped — terminating regardless of age" >&2
     # Runner instances: busy check + owning-run check + age cutoff.
     elif [ -n "$EC2_RUNNER_LABEL" ]; then
         # A busy runner must not be reaped regardless of age.
@@ -769,6 +777,14 @@ PYEOF
             (( ec2_skipped++ )) || true
             continue
         fi
+    # Labs: age cutoff only. No GitHub runner or run owns one.
+    elif [ -n "$EC2_LAB" ]; then
+        if [ "$EC2_LAUNCH_EPOCH" -gt "$CUTOFF" ]; then
+            echo "reap.sh: EC2 $EC2_IID ($EC2_WHO, ${EC2_AGE_HOURS}h, $EC2_COST): within age cutoff — keeping" >&2
+            (( ec2_skipped++ )) || true
+            continue
+        fi
+        echo "reap.sh: EC2 $EC2_IID ($EC2_WHO, ${EC2_AGE_HOURS}h, $EC2_COST): past age cutoff" >&2
     else
         # Untagged: provision.sh tags ephemeral-ci:runner at launch, so a
         # current instance without it is an orphan of a provision that died
@@ -783,12 +799,12 @@ PYEOF
     fi
 
     if "$DRY_RUN"; then
-        echo "reap.sh: DRY RUN — would terminate EC2 $EC2_IID ($EC2_NAME, ${EC2_AGE_HOURS}h, $EC2_COST)" >&2
+        echo "reap.sh: DRY RUN — would terminate EC2 $EC2_IID ($EC2_WHO, ${EC2_AGE_HOURS}h, $EC2_COST)" >&2
         (( ec2_reaped++ )) || true
         continue
     fi
 
-    echo "reap.sh: terminating EC2 instance $EC2_IID ($EC2_NAME, ${EC2_AGE_HOURS}h, $EC2_COST)" >&2
+    echo "reap.sh: terminating EC2 instance $EC2_IID ($EC2_WHO, ${EC2_AGE_HOURS}h, $EC2_COST)" >&2
     if aws ec2 terminate-instances \
             --region "$SPILL_REGION" \
             --instance-ids "$EC2_IID" >/dev/null; then

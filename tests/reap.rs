@@ -132,6 +132,22 @@ impl Host {
         self.set("GH_ORG", "DeckDumpster");
     }
 
+    /// Plant one spill instance launched `age_secs` ago, tagged
+    /// spill:owner=ephemeral-ci plus `tags`.
+    fn spill_instance(&mut self, state: &str, age_secs: i64, tags: &[(&str, &str)]) {
+        let launch = iso(now() - age_secs);
+        let tags: String = tags
+            .iter()
+            .map(|(k, v)| format!(r#", {{"Key": "{k}", "Value": "{v}"}}"#))
+            .collect();
+        self.set(
+            "STUB_EC2_INSTANCES",
+            format!(
+                r#"[[{{"id": "i-spill", "state": "{state}", "launch": "{launch}", "type": "c7i.4xlarge", "tags": [{{"Key": "spill:owner", "Value": "ephemeral-ci"}}{tags}]}}]]"#
+            ),
+        );
+    }
+
     fn terminated(&self) -> String {
         fs::read_to_string(self.dir.join("terminated.txt")).unwrap_or_default()
     }
@@ -540,4 +556,113 @@ fn every_proxmox_call_is_time_bounded() {
     for call in proxmox {
         assert!(call.contains("--max-time"), "unbounded: {call}");
     }
+}
+
+const LAB: (&str, &str) = ("ephemeral-ci:lab", "spira-idle-lab");
+
+#[test]
+fn young_lab_is_kept_past_the_orphan_grace() {
+    let mut h = Host::new("younglab");
+    h.spill_instance("running", 1800, &[LAB]);
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(r.status.success(), "{err}");
+    assert!(h.terminated().is_empty(), "{err}");
+    assert!(
+        err.contains("EC2 i-spill (lab spira-idle-lab, 0h, ~$"),
+        "{err}"
+    );
+    assert!(err.contains("within age cutoff — keeping"), "{err}");
+}
+
+#[test]
+fn lab_past_the_age_cutoff_is_terminated() {
+    let mut h = Host::new("oldlab");
+    h.spill_instance("running", 9 * 3600, &[LAB]);
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(r.status.success(), "{err}");
+    assert!(h.terminated().contains("i-spill"), "{err}");
+    assert!(
+        err.contains("EC2 i-spill (lab spira-idle-lab, 9h, ~$"),
+        "{err}"
+    );
+}
+
+#[test]
+fn stopped_young_lab_is_terminated_and_named_a_lab() {
+    let mut h = Host::new("stoppedlab");
+    h.spill_instance("stopped", 1800, &[LAB]);
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(h.terminated().contains("i-spill"), "{err}");
+    assert!(
+        err.contains("i-spill (lab spira-idle-lab, 0h, ~$"),
+        "{err}"
+    );
+}
+
+/// The Name tag AMI builders carry does not take a lab out of the lab rules.
+#[test]
+fn lab_named_like_a_builder_is_still_a_lab() {
+    let mut h = Host::new("buildernamedlab");
+    h.spill_instance("running", 1800, &[LAB, ("Name", "ephemeral-ci-runner")]);
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(h.terminated().is_empty(), "{err}");
+    assert!(err.contains("EC2 i-spill (lab spira-idle-lab"), "{err}");
+}
+
+#[test]
+fn instance_with_only_the_owner_tag_is_still_an_orphan() {
+    let mut h = Host::new("bareorphan");
+    h.spill_instance("running", 1800, &[]);
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(r.status.success(), "{err}");
+    assert!(h.terminated().contains("i-spill"), "{err}");
+    assert!(err.contains("past 15m launch grace — orphan"), "{err}");
+}
+
+#[test]
+fn runner_tag_outranks_the_lab_tag() {
+    let mut h = Host::new("runnerlab");
+    h.spill_instance(
+        "running",
+        1800,
+        &[LAB, ("ephemeral-ci:runner", "ci-spira-900200-1")],
+    );
+    h.set(
+        "STUB_RUNNERS",
+        r#"{"runners": [{"name": "ci-spira-900200-1", "busy": true, "status": "online"}]}"#,
+    );
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(r.status.success(), "{err}");
+    assert!(h.terminated().is_empty(), "{err}");
+    assert!(err.contains("runner busy — keeping"), "{err}");
+    assert!(!err.contains("lab spira-idle-lab"), "{err}");
+}
+
+/// The same Name tag does not make a runner into an age-only builder.
+#[test]
+fn runner_named_like_a_builder_is_judged_as_a_runner() {
+    let mut h = Host::new("buildernamedrunner");
+    h.spill_instance(
+        "running",
+        1800,
+        &[
+            ("Name", "ephemeral-ci-runner"),
+            ("ephemeral-ci:runner", "ci-spira-900201-1"),
+        ],
+    );
+    h.set(
+        "STUB_RUNNERS",
+        r#"{"runners": [{"name": "ci-spira-900201-1", "busy": true, "status": "online"}]}"#,
+    );
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(r.status.success(), "{err}");
+    assert!(h.terminated().is_empty(), "{err}");
+    assert!(err.contains("runner busy — keeping"), "{err}");
 }
