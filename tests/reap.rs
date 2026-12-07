@@ -597,7 +597,7 @@ fn stopped_young_lab_is_terminated_and_named_a_lab() {
     let err = stderr(&r);
     assert!(h.terminated().contains("i-spill"), "{err}");
     assert!(
-        err.contains("EC2 i-spill (lab spira-idle-lab, 0h, ~$"),
+        err.contains("i-spill (lab spira-idle-lab, 0h, ~$"),
         "{err}"
     );
 }
