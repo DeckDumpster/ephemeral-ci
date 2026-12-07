@@ -6,13 +6,10 @@ Terraform for what ephemeral-ci's retired CDK stacks (`EphemeralCiSpill`,
 `TerraformBootstrap` (`../lib`), which provides the state bucket and the
 `terraform-deploy` role these roots run as.
 
-What `ssm.tf`, `testenv-resume.tf` and `idle_lab.tf` declare was never in a CDK
-stack: Terraform created it. `idle_lab.tf` is an instance that runs a Spira
-installation with no work, to measure what the harness costs when idle and what
-a restart raises, away from the production host. It is reached only through SSM.
-Stop it when no reading is running; a stopped instance costs its volume only.
-A stopped lab plans clean: it has no public IP until it starts again, and the
-plan ignores that (`associate_public_ip_address`).
+What `ssm.tf` and `testenv-resume.tf` declare was never in a CDK stack:
+Terraform created it.
+
+A lab is launched by the lab workflow and is not a Terraform resource.
 
 | Root | Runs as | State key |
 | --- | --- | --- |
