@@ -1,10 +1,16 @@
 # infra/terraform
 
 Terraform for what ephemeral-ci's retired CDK stacks (`EphemeralCiSpill`,
-`EphemeralCiBackup`, `BootstrapIdentity`) created. Nothing here recreates a
-resource: `imports.tf` adopts the existing ones. The one CDK stack left is
+`EphemeralCiBackup`, `BootstrapIdentity`) created. None of that is recreated:
+`imports.tf` adopts the existing resources. The one CDK stack left is
 `TerraformBootstrap` (`../lib`), which provides the state bucket and the
 `terraform-deploy` role these roots run as.
+
+What `ssm.tf`, `testenv-resume.tf` and `idle_lab.tf` declare was never in a CDK
+stack: Terraform created it. `idle_lab.tf` is an instance that runs a Spira
+installation with no work, to measure what the harness costs when idle and what
+a restart raises, away from the production host. It is reached only through SSM.
+Stop it when no reading is running; a stopped instance costs its volume only.
 
 | Root | Runs as | State key |
 | --- | --- | --- |
