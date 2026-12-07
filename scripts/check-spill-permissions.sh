@@ -150,7 +150,6 @@ _NIC="arn:aws:ec2:${REGION}:${ACCOUNT}:network-interface/eni-00000000000000000"
 _SG="arn:aws:ec2:${REGION}:${ACCOUNT}:security-group/sg-00000000000000000"
 _SUBNET="arn:aws:ec2:${REGION}:${ACCOUNT}:subnet/subnet-00000000000000000"
 _AMI="arn:aws:ec2:${REGION}::image/ami-00000000000000000"
-_PARAM="arn:aws:ssm:${REGION}:${ACCOUNT}:parameter/ephemeral-ci/runner-token/testtoken"
 _SPILL_PARAM_ARN="arn:aws:ssm:${REGION}:${ACCOUNT}:parameter/ephemeral-ci/spill"
 
 # ── Discover SSM document name from the spill parameters ─────────────────────
@@ -322,19 +321,6 @@ run_sim "ssm:GetParametersByPath" "$(_sim_json \
     ssm:GetParametersByPath \
     -- \
     "$_SPILL_PARAM_ARN")"
-
-# 3. SSM Parameter Store actions — scoped to the runner-token prefix.
-#    PutParameter, DeleteParameter, GetParameter, GetParameters are all
-#    granted; both singular and plural are required because they are distinct
-#    IAM actions (neither implies the other), and SSM uses GetParameters
-#    (plural) when expanding {{ssm-secure:}} references in send-command.
-run_sim "ssm:PutParameter / DeleteParameter / GetParameter / GetParameters" "$(_sim_json \
-    ssm:PutParameter \
-    ssm:DeleteParameter \
-    ssm:GetParameter \
-    ssm:GetParameters \
-    -- \
-    "$_PARAM")"
 
 # 4. ssm:SendCommand on SSM document — no conditions
 run_sim "ssm:SendCommand on document" "$(_sim_json \
