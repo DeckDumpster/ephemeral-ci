@@ -150,7 +150,6 @@ _NIC="arn:aws:ec2:${REGION}:${ACCOUNT}:network-interface/eni-00000000000000000"
 _SG="arn:aws:ec2:${REGION}:${ACCOUNT}:security-group/sg-00000000000000000"
 _SUBNET="arn:aws:ec2:${REGION}:${ACCOUNT}:subnet/subnet-00000000000000000"
 _AMI="arn:aws:ec2:${REGION}::image/ami-00000000000000000"
-_PARAM="arn:aws:ssm:${REGION}:${ACCOUNT}:parameter/ephemeral-ci/runner-token/testtoken"
 _SPILL_PARAM_ARN="arn:aws:ssm:${REGION}:${ACCOUNT}:parameter/ephemeral-ci/spill"
 
 # ── Discover SSM document name from the spill parameters ─────────────────────
@@ -206,20 +205,23 @@ for r in data.get("EvaluationResults", []):
     print(decision + "|" + action + "|" + missing)
 ')"
 
+    local verdict=PASS
     while IFS='|' read -r _decision _action _missing; do
         [ -n "$_decision" ] || continue
         if [ "$_decision" = "allowed" ]; then
             printf '  %-14s %s\n' "ALLOWED" "$_action"
         elif [ -n "$_missing" ]; then
+            verdict=FAIL
             printf '  %-14s %s  [missing context: %s]\n' "INCONCLUSIVE" "$_action" "$_missing"
             INCONCLUSIVE_ACTIONS+=("$_action")
         else
+            verdict=FAIL
             printf '  %-14s %s\n' "DENIED" "$_action"
             FAILED_ACTIONS+=("$_action")
         fi
     done <<< "$parsed"
 
-    printf '\n'
+    printf '  %s\n\n' "$verdict"
 }
 
 # Helper: build simulation JSON using Python to avoid quoting hazards.
@@ -320,19 +322,6 @@ run_sim "ssm:GetParametersByPath" "$(_sim_json \
     -- \
     "$_SPILL_PARAM_ARN")"
 
-# 3. SSM Parameter Store actions — scoped to the runner-token prefix.
-#    PutParameter, DeleteParameter, GetParameter, GetParameters are all
-#    granted; both singular and plural are required because they are distinct
-#    IAM actions (neither implies the other), and SSM uses GetParameters
-#    (plural) when expanding {{ssm-secure:}} references in send-command.
-run_sim "ssm:PutParameter / DeleteParameter / GetParameter / GetParameters" "$(_sim_json \
-    ssm:PutParameter \
-    ssm:DeleteParameter \
-    ssm:GetParameter \
-    ssm:GetParameters \
-    -- \
-    "$_PARAM")"
-
 # 4. ssm:SendCommand on SSM document — no conditions
 run_sim "ssm:SendCommand on document" "$(_sim_json \
     ssm:SendCommand \
@@ -411,6 +400,25 @@ run_sim "iam:PassRole (instance role)" "$(_sim_json \
     "$INSTANCE_ROLE_ARN" \
     -- \
     "iam:PassedToService|string|ec2.amazonaws.com")"
+
+# 11. Lab launch: ec2:RunInstances on instance with the ephemeral-ci:lab tag and
+#     no vmtoken. m7i is outside the runner statement of step 7, so only the lab
+#     statement can allow this.
+run_sim "lab launch: ec2:RunInstances on instance (lab tag + m7i)" "$(_sim_json \
+    ec2:RunInstances \
+    -- \
+    "$_INSTANCE" \
+    -- \
+    "aws:RequestTag/spill:owner|string|ephemeral-ci" \
+    "aws:RequestTag/ephemeral-ci:lab|string|true" \
+    "ec2:InstanceType|string|m7i.xlarge")"
+
+# 12. Lab image: Canonical's public parameter (no account id in its ARN).
+run_sim "lab image: ssm:GetParameters / GetParameter on Canonical's Ubuntu 24.04 AMI" "$(_sim_json \
+    ssm:GetParameters \
+    ssm:GetParameter \
+    -- \
+    "arn:aws:ssm:${REGION}::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id")"
 
 # ── Resource-tag verification ────────────────────────────────────────────────
 #

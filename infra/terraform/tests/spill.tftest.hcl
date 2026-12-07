@@ -235,6 +235,62 @@ run "testenv_resume_store_is_private_and_expires_in_seven_days" {
   }
 }
 
+# jsonencode sorts keys, so these compare whole statements: an extra action,
+# resource or condition fails them as surely as a missing one.
+run "spill_role_launches_a_lab_instance" {
+  command = apply
+
+  assert {
+    condition = contains(
+      [for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)],
+      jsonencode({
+        Action = "ec2:RunInstances"
+        Condition = {
+          StringEquals = { "aws:RequestTag/spill:owner" = "ephemeral-ci" }
+          Null         = { "aws:RequestTag/ephemeral-ci:lab" = "false" }
+          StringLike   = { "ec2:InstanceType" = ["m7i.*", "c7i.*", "c8i.*"] }
+        }
+        Effect   = "Allow"
+        Resource = "arn:aws:ec2:us-west-2:189923011121:instance/*"
+      })
+    )
+    error_message = "the spill role must launch an ephemeral-ci:lab instance in m7i, c7i or c8i"
+  }
+
+  assert {
+    condition = contains(
+      [for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)],
+      jsonencode({
+        Action = "ec2:RunInstances"
+        Condition = {
+          StringEquals = { "aws:RequestTag/spill:owner" = "ephemeral-ci" }
+          Null         = { "aws:RequestTag/ephemeral-ci:vmtoken" = "false" }
+          StringLike   = { "ec2:InstanceType" = ["c7i.*", "c8i.*"] }
+        }
+        Effect   = "Allow"
+        Resource = "arn:aws:ec2:us-west-2:189923011121:instance/*"
+      })
+    )
+    error_message = "the runner launch statement (vmtoken, c7i/c8i) must be unchanged"
+  }
+}
+
+run "spill_role_reads_only_canonicals_ubuntu_image_parameter" {
+  command = apply
+
+  assert {
+    condition = [
+      for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)
+      if anytrue([for a in flatten([st.Action]) : contains(["ssm:GetParameter", "ssm:GetParameters"], a)])
+      ] == [jsonencode({
+        Action   = ["ssm:GetParameters", "ssm:GetParameter"]
+        Effect   = "Allow"
+        Resource = "arn:aws:ssm:us-west-2::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+    })]
+    error_message = "the spill role may get Canonical's Ubuntu 24.04 image parameter and no other"
+  }
+}
+
 run "ami_build_role_reads_round_instance_console" {
   command = apply
 
