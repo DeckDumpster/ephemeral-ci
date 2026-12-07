@@ -24,7 +24,10 @@ case "$1 $2" in
             *) printf '/ephemeral-ci/spill/SubnetIds\tsubnet-a,subnet-b\n/ephemeral-ci/spill/SecurityGroupId\tsg-1\n/ephemeral-ci/spill/LaunchTemplateId\tlt-1\n/ephemeral-ci/spill/LaunchTemplateName\tephemeral-ci-spill\n/ephemeral-ci/spill/InstanceProfileName\tprof-1\n/ephemeral-ci/spill/DeliverDocumentName\tdeliver-doc-1\n/ephemeral-ci/spill/DiagnoseDocumentName\tdiag-doc-1\n' ;;
         esac ;;
     "cloudformation describe-stacks") printf 'describe-stacks must not be called\n' >&2; exit 99 ;;
-    "iam simulate-principal-policy") printf '{"EvaluationResults":[{"EvalActionName":"iam:CreateUser","EvalDecision":"implicitDeny"}]}\n' ;;
+    "iam simulate-principal-policy")
+        decision=implicitDeny
+        [ "${STUB_MODE:-ok}" = allowed ] && [[ "$*" != *iam:CreateUser* ]] && decision=allowed
+        printf '{"EvaluationResults":[{"EvalActionName":"iam:CreateUser","EvalDecision":"%s"}]}\n' "$decision" ;;
     "ssm send-command") printf 'cmd-1\n' ;;
     "ssm get-command-invocation") printf 'Success\n' ;;
     *) exit 0 ;;
@@ -80,6 +83,11 @@ grep -q '"ssm:GetParameters", "ssm:GetParameter"\].*::parameter/aws/service/cano
     && ok "check-spill-permissions: simulates the Canonical image parameter read" || ko "check-spill-permissions: no image parameter simulation"
 grep -A2 -F '[lab launch' <<<"$out" | grep -q '^  FAIL$' \
     && ok "check-spill-permissions: a denied group is reported FAIL" || ko "check-spill-permissions: no FAIL verdict on a denied group"
+out="$(STUB_MODE=allowed run bash "$DIR/check-spill-permissions.sh")"
+for group in '[lab launch' '[lab image'; do
+    grep -A2 -F "$group" <<<"$out" | grep -q '^  PASS$' \
+        && ok "check-spill-permissions: an allowed $group] group is reported PASS" || ko "check-spill-permissions: no PASS verdict for $group]"
+done
 
 # ── test-reap.sh (online section) reads the same way ─────────────────────────
 grep -q 'spill_params_load' "$DIR/test-reap.sh" && ok "test-reap: loads ids through spill-params.sh" || ko "test-reap: does not use spill-params.sh"
