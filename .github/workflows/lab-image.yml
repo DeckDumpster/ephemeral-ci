@@ -1,0 +1,55 @@
+name: Lab image
+
+# One run makes a running lab (lab.yml) the lab image: it cleans the lab, images
+# it, points /ephemeral-ci/spill/LabImageId at the image, terminates the lab and
+# removes all other lab images except the one replaced (src/bin/lab-image.rs).
+#
+# workflow_dispatch only: it destroys the lab it is given.
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Name of the running lab to image.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write   # OIDC token for assuming the AWS spill role
+
+# Two runs would each replace the other's image.
+concurrency:
+  group: lab-image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    # Under the role session's one hour; over the program's own waits (11 minutes
+    # of prep, 10 of stopping, 30 of imaging).
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_SPILL_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Prepare, image and publish the lab
+        id: image
+        env:
+          LAB_NAME: ${{ inputs.name }}
+        run: cargo run --locked --quiet --bin lab-image
+
+      # The step above cleans up its own failures; a cancelled or timed-out run
+      # kills it before it can.
+      - name: Remove what a cancelled run left
+        if: cancelled() && steps.image.outputs.instance-id != ''
+        env:
+          LAB_INSTANCE_ID: ${{ steps.image.outputs.instance-id }}
+          LAB_NEW_IMAGE: ${{ steps.image.outputs.image-id }}
+          LAB_PREVIOUS_IMAGE: ${{ steps.image.outputs.previous-image }}
+        run: cargo run --locked --quiet --bin lab-image -- --cleanup

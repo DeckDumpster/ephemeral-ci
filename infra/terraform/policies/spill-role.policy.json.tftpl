@@ -101,6 +101,88 @@
       "Resource": "arn:aws:ssm:us-west-2:189923011121:document/${lab_join_document_name}"
     },
     {
+      "Action": "ssm:SendCommand",
+      "Effect": "Allow",
+      "Resource": "arn:aws:ssm:us-west-2:189923011121:document/${lab_prep_document_name}"
+    },
+    {
+      "Action": [
+        "ec2:CreateImage",
+        "ec2:StopInstances"
+      ],
+      "Condition": {
+        "Null": {
+          "aws:ResourceTag/ephemeral-ci:lab": "false"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": "arn:aws:ec2:us-west-2:189923011121:instance/*"
+    },
+    {
+      "Action": "ec2:CreateImage",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "ephemeral-ci:lab-image",
+            "Name"
+          ]
+        },
+        "StringEquals": {
+          "aws:RequestTag/ephemeral-ci:lab-image": "true"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:ec2:us-west-2::image/*",
+        "arn:aws:ec2:us-west-2::snapshot/*"
+      ]
+    },
+    {
+      "Action": "ec2:CreateTags",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "ephemeral-ci:lab-image",
+            "Name"
+          ]
+        },
+        "StringEquals": {
+          "ec2:CreateAction": "CreateImage"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:ec2:us-west-2::image/*",
+        "arn:aws:ec2:us-west-2::snapshot/*"
+      ]
+    },
+    {
+      "Action": [
+        "ec2:DeregisterImage",
+        "ec2:DeleteSnapshot"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/ephemeral-ci:lab-image": "true"
+        }
+      },
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:ec2:us-west-2::image/*",
+        "arn:aws:ec2:us-west-2::snapshot/*"
+      ]
+    },
+    {
+      "Action": "ec2:DescribeSnapshots",
+      "Effect": "Allow",
+      "Resource": "*"
+    },
+    {
+      "Action": "ssm:PutParameter",
+      "Effect": "Allow",
+      "Resource": "arn:aws:ssm:us-west-2:189923011121:parameter/ephemeral-ci/spill/LabImageId"
+    },
+    {
       "Action": "ec2:DescribeInstanceStatus",
       "Effect": "Allow",
       "Resource": "*"

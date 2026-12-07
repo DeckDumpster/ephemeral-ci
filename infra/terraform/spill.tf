@@ -205,6 +205,15 @@ resource "aws_ssm_document" "lab_join" {
   content         = file("${path.module}/documents/lab-join.json")
 }
 
+# Run by the lab image workflow (src/bin/lab-image.rs): cleans a used lab before
+# it is imaged and reports what is left.
+resource "aws_ssm_document" "lab_image_prep" {
+  name            = "ephemeral-ci-lab-image-prep"
+  document_type   = "Command"
+  document_format = "JSON"
+  content         = file("${path.module}/documents/lab-image-prep.json")
+}
+
 # The first spot request in an account needs AWSServiceRoleForEC2Spot and the
 # spill role may not create it (sp-k9fhgr). An account holds at most one.
 resource "aws_iam_service_linked_role" "spot" {
@@ -224,6 +233,7 @@ locals {
     deliver_document_name  = aws_ssm_document.deliver_runner_token.name
     diagnose_document_name = aws_ssm_document.diagnose_runner.name
     lab_join_document_name = aws_ssm_document.lab_join.name
+    lab_prep_document_name = aws_ssm_document.lab_image_prep.name
     instance_role_arn      = aws_iam_role.instance.arn
     staging_bucket_arn     = aws_s3_bucket.round_ami_staging.arn
     oidc_provider_arn      = aws_iam_openid_connect_provider.github.arn

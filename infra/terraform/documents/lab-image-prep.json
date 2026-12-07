@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Clean a used lab, as root, down to what a lab image may carry, then report each identity item. It keeps nix, spira-env, podman images, bpftrace, strace and the agent client.",
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "LabImagePrep",
+      "inputs": {
+        "timeoutSeconds": "600",
+        "runCommand": [
+          "cd /",
+          "uid=$(id -u ubuntu) || exit 1",
+          "as_ubuntu() { runuser -u ubuntu -- env HOME=/home/ubuntu XDG_RUNTIME_DIR=/run/user/$uid \"$@\"; }",
+          "for unit in $(as_ubuntu systemctl --user list-units --all --plain --no-legend 'idle-lab-*' 'lab-soak*' 'spira-*' 'lc-*' 'dolt-*' 'sccache-*' 'concierge*' 'cockpit-*' 2>/dev/null | awk '{print $1}'); do as_ubuntu systemctl --user disable --now \"$unit\" >/dev/null 2>&1; done",
+          "for name in dolt spira-lc spira-runtime mosquitto spira-loom spira-sub spira-pub; do pkill -9 -u ubuntu -x \"$name\"; done",
+          "as_ubuntu podman rm -af >/dev/null 2>&1",
+          "for p in idle-lab- lab-soak spira- lc- dolt- sccache- concierge cockpit-; do rm -rf /home/ubuntu/.config/systemd/user/$p* /home/ubuntu/.config/systemd/user/*.wants/$p*; done",
+          "as_ubuntu systemctl --user daemon-reload >/dev/null 2>&1",
+          "mountpoint -q /srv/spira-dolt && umount /srv/spira-dolt",
+          "chmod -R u+w /home/ubuntu/spira 2>/dev/null",
+          "rm -rf /home/ubuntu/spira /home/ubuntu/.config/spira /home/ubuntu/idle-lab /home/ubuntu/idle-lab-in /home/ubuntu/.claude* /home/ubuntu/.bash_history /run/user/$uid/spira-*",
+          "others() { for d in /home/* /srv/*; do [ \"$d\" = /home/ubuntu ] || { [ -e \"$d\" ] && echo \"$d\"; }; done; }",
+          "others | while IFS= read -r d; do rm -rf \"$d\"; done",
+          "rm -f /home/ubuntu/.ssh/authorized_keys* /root/.ssh/authorized_keys*",
+          "tailscale logout >/dev/null 2>&1",
+          "systemctl stop tailscaled >/dev/null 2>&1",
+          "rm -f /var/lib/tailscale/tailscaled.state",
+          "rm -f /etc/ssh/ssh_host_*",
+          "cloud-init clean --logs >/dev/null 2>&1",
+          "truncate -s 0 /etc/machine-id",
+          "rm -f /var/lib/dbus/machine-id",
+          "date > /var/log/lab-image-prep.done",
+          "sync",
+          "exists() { for f; do [ -e \"$f\" ] || [ -L \"$f\" ] && { echo yes; return; }; done; }",
+          "report() { if [ -n \"$2\" ]; then echo \"check: $1 present\"; else echo \"check: $1 absent\"; fi; }",
+          "report tailscaled.state \"$(exists /var/lib/tailscale/tailscaled.state)\"",
+          "report /home/ubuntu/spira \"$(exists /home/ubuntu/spira)\"",
+          "report authorized_keys \"$(exists /root/.ssh/authorized_keys* /home/*/.ssh/authorized_keys*)\"",
+          "report '/etc/ssh/ssh_host_*' \"$(exists /etc/ssh/ssh_host_*)\"",
+          "report machine-id \"$([ -s /etc/machine-id ] && echo yes)\"",
+          "report 'cloud-init instance state' \"$(exists /var/lib/cloud/instance /var/lib/cloud/instances/*)\"",
+          "report 'other install trees' \"$(others)\""
+        ]
+      }
+    }
+  ]
+}

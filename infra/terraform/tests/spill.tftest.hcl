@@ -146,7 +146,7 @@ run "spill_scripts_read_ids_from_ssm_parameters" {
     condition = toset(keys(aws_ssm_parameter.spill)) == toset([
       "SubnetIds", "SecurityGroupId", "LaunchTemplateId", "LaunchTemplateName",
       "InstanceProfileName", "DeliverDocumentName", "DiagnoseDocumentName",
-      "LabJoinDocumentName",
+      "LabJoinDocumentName", "LabImagePrepDocumentName",
     ])
     error_message = "every id the spill scripts read must be an SSM parameter"
   }
@@ -289,6 +289,56 @@ run "spill_role_waits_for_a_lab_to_join" {
       ] : contains([for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)], want)
     ])
     error_message = "the spill role must send the lab-join document and read instance status"
+  }
+}
+
+run "spill_role_images_a_lab_and_prunes_only_lab_images" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for want in [
+        jsonencode({ Action = "ssm:SendCommand", Effect = "Allow", Resource = "arn:aws:ssm:us-west-2:189923011121:document/ephemeral-ci-lab-image-prep" }),
+        jsonencode({
+          Action    = ["ec2:CreateImage", "ec2:StopInstances"]
+          Condition = { Null = { "aws:ResourceTag/ephemeral-ci:lab" = "false" } }
+          Effect    = "Allow"
+          Resource  = "arn:aws:ec2:us-west-2:189923011121:instance/*"
+        }),
+        jsonencode({
+          Action    = "ec2:CreateImage"
+          Condition = { "ForAllValues:StringEquals" = { "aws:TagKeys" = ["ephemeral-ci:lab-image", "Name"] }, StringEquals = { "aws:RequestTag/ephemeral-ci:lab-image" = "true" } }
+          Effect    = "Allow"
+          Resource  = ["arn:aws:ec2:us-west-2::image/*", "arn:aws:ec2:us-west-2::snapshot/*"]
+        }),
+        jsonencode({
+          Action    = "ec2:CreateTags"
+          Condition = { "ForAllValues:StringEquals" = { "aws:TagKeys" = ["ephemeral-ci:lab-image", "Name"] }, StringEquals = { "ec2:CreateAction" = "CreateImage" } }
+          Effect    = "Allow"
+          Resource  = ["arn:aws:ec2:us-west-2::image/*", "arn:aws:ec2:us-west-2::snapshot/*"]
+        }),
+        jsonencode({
+          Action    = ["ec2:DeregisterImage", "ec2:DeleteSnapshot"]
+          Condition = { StringEquals = { "aws:ResourceTag/ephemeral-ci:lab-image" = "true" } }
+          Effect    = "Allow"
+          Resource  = ["arn:aws:ec2:us-west-2::image/*", "arn:aws:ec2:us-west-2::snapshot/*"]
+        }),
+        jsonencode({ Action = "ec2:DescribeSnapshots", Effect = "Allow", Resource = "*" }),
+      ] : contains([for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)], want)
+    ])
+    error_message = "the spill role must image only labs and remove only lab images and snapshots"
+  }
+
+  assert {
+    condition = [
+      for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)
+      if contains(flatten([st.Action]), "ssm:PutParameter")
+      ] == [jsonencode({
+        Action   = "ssm:PutParameter"
+        Effect   = "Allow"
+        Resource = "arn:aws:ssm:us-west-2:189923011121:parameter/ephemeral-ci/spill/LabImageId"
+    })]
+    error_message = "the spill role may write the LabImageId parameter and no other"
   }
 }
 

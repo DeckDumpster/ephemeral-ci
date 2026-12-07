@@ -26,14 +26,17 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const REGION: &str = "us-west-2";
+use ephemeral_ci_tests::{
+    append, await_command, aws, aws_by, check_lab_name, command_invocation, run, spill_values,
+    var_or, SPILL_PARAMS_SH,
+};
+
 const CANONICAL_IMAGE_PARAM: &str =
     "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id";
-const SPILL_PARAMS_SH: &str = "scripts/spill-params.sh";
 const TAILNET_SH: &str = "scripts/tailnet.sh";
 const ROOT_GIB: u32 = 60;
 /// Between sends of the join check while the SSM agent has yet to register.
@@ -73,28 +76,10 @@ fn main() -> ExitCode {
     }
 }
 
-fn var_or(name: &str, default: &str) -> String {
-    env::var(name)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.to_string())
-}
-
 fn inputs() -> Result<Inputs, String> {
     let name = var_or("LAB_NAME", "spira-idle-lab");
+    check_lab_name(&name)?;
     let name_chars = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-    if name.len() > 63 || name.starts_with('-') || !name.chars().all(name_chars) {
-        return Err(format!(
-            "name {name:?} refused: lowercase letters, digits and hyphens only, \
-             at most 63, not starting with a hyphen"
-        ));
-    }
-    if name.starts_with("spill-") {
-        return Err(format!(
-            "name {name:?} refused: spill-* names spill runners, which the reaper \
-             deletes from the tailnet"
-        ));
-    }
     let instance_type = var_or("LAB_INSTANCE_TYPE", "m7i.xlarge");
     if !instance_type.chars().all(|c| name_chars(c) || c == '.') {
         return Err(format!("instance type {instance_type:?} refused"));
@@ -176,58 +161,16 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Run a program and return its trimmed stdout, or its stderr as the error.
-fn run(program: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run {program}: {e}"))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
-    }
-    Err(format!(
-        "{program} {} exited {}: {}",
-        args.iter().take(2).copied().collect::<Vec<_>>().join(" "),
-        out.status,
-        String::from_utf8_lossy(&out.stderr).trim()
-    ))
-}
-
-fn aws(args: &[&str]) -> Result<String, String> {
-    let mut all = args.to_vec();
-    all.extend(["--region", REGION]);
-    run("aws", &all)
-}
-
-/// Read through scripts/spill-params.sh, the shared reader.
 fn spill_params() -> Result<Spill, String> {
-    let script = r#". "$1"
-spill_params_load "$2" || { echo "$SPILL_PARAMS_ERR" >&2; exit 1; }
-shift 2
-for name; do
-    value="$(spill_param "$name")"
-    [ -n "$value" ] || { echo "SSM parameter $name missing under $SPILL_PARAMS_PATH (terraform apply in infra/terraform writes it)" >&2; exit 1; }
-    printf '%s\n' "$value"
-done"#;
-    let out = run(
-        "bash",
-        &[
-            "-c",
-            script,
-            "lab",
-            SPILL_PARAMS_SH,
-            REGION,
-            "SubnetIds",
-            "SecurityGroupId",
-            "LaunchTemplateName",
-            "LabJoinDocumentName",
-            "LabImageId",
-        ],
-    )?;
-    let values: Vec<&str> = out.lines().collect();
-    let [subnets, security_group, launch_template, join_document, image] = values[..] else {
-        return Err(format!("unexpected spill parameters: {out:?}"));
+    let values = spill_values(&[
+        "SubnetIds",
+        "SecurityGroupId",
+        "LaunchTemplateName",
+        "LabJoinDocumentName",
+        "LabImageId",
+    ])?;
+    let [subnets, security_group, launch_template, join_document, image] = &values[..] else {
+        return Err(format!("unexpected spill parameters: {values:?}"));
     };
     let is_image_id = image
         .strip_prefix("ami-")
@@ -414,20 +357,6 @@ fn run_instance(
     Err(format!("launch failed in every zone: {refused}"))
 }
 
-/// An AWS call, ended at the join deadline.
-fn aws_by(deadline: Instant, args: &[&str]) -> Result<String, String> {
-    let left = deadline.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        return Err("the deadline passed".to_string());
-    }
-    // `timeout 0` means no limit, so round up.
-    let seconds = (left.as_secs() + 1).to_string();
-    let mut all = vec![seconds.as_str(), "aws"];
-    all.extend_from_slice(args);
-    all.extend(["--region", REGION]);
-    run("timeout", &all)
-}
-
 /// Block until the instance reports its tailnet name. Each error names the step.
 fn await_join(instance: &Instance, document: &str) -> Result<String, String> {
     let limit = var_or("LAB_JOIN_DEADLINE_SECONDS", "600");
@@ -465,28 +394,10 @@ fn await_join(instance: &Instance, document: &str) -> Result<String, String> {
         }
     };
 
-    let invocation = ["--command-id", command.as_str(), "--instance-id", id];
-    let read = |query: &str| {
-        let mut args = vec!["ssm", "get-command-invocation"];
-        args.extend(invocation);
-        args.extend(["--query", query, "--output", "text"]);
-        aws(&args)
-    };
-    let waiting = step("wait for the join check");
-    let mut waiter = vec!["ssm", "wait", "command-executed"];
-    waiter.extend(invocation);
-    // The CLI waiter gives up after 100s; while the command is still running,
-    // wait again until the deadline. Any other waiter failure is final.
-    while let Err(e) = aws_by(deadline, &waiter) {
-        let status = read("Status").map_err(waiting)?;
-        let running = matches!(status.as_str(), "Pending" | "InProgress" | "Delayed");
-        if !running || !e.contains("Max attempts exceeded") {
-            let output = read("StandardOutputContent").unwrap_or_default();
-            return Err(waiting(format!("status {status}: {output} ({e})")));
-        }
-    }
+    await_command(&command, id, deadline).map_err(step("wait for the join check"))?;
 
-    let output = read("StandardOutputContent").map_err(step("read the join check"))?;
+    let output = command_invocation(&command, id, "StandardOutputContent")
+        .map_err(step("read the join check"))?;
     output
         .lines()
         .find_map(|l| l.strip_prefix("tailnet-fqdn: "))
@@ -498,18 +409,6 @@ fn await_join(instance: &Instance, document: &str) -> Result<String, String> {
         })
         .map(String::from)
         .ok_or_else(|| step("read the join check")(format!("no tailnet name in {output:?}")))
-}
-
-fn append(var: &str, text: &str) -> Result<(), String> {
-    let Some(path) = env::var_os(var) else {
-        return Ok(());
-    };
-    OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .map_err(|e| format!("cannot write {var}: {e}"))
 }
 
 fn reap_time(launch_time: &str) -> Result<String, String> {

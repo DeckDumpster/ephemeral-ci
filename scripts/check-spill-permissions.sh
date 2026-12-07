@@ -427,6 +427,45 @@ run_sim "lab image: ssm:GetParameters / GetParameter on Canonical's Ubuntu 24.04
     -- \
     "arn:aws:ssm:${REGION}::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id")"
 
+# 13. Lab image workflow (src/bin/lab-image.rs).
+run_sim "lab image: ssm:SendCommand on the prep document" "$(_sim_json \
+    ssm:SendCommand \
+    -- \
+    "arn:aws:ssm:${REGION}:${ACCOUNT}:document/ephemeral-ci-lab-image-prep")"
+run_sim "lab image: ec2:CreateImage + StopInstances on a lab instance" "$(_sim_json \
+    ec2:CreateImage \
+    ec2:StopInstances \
+    -- \
+    "$_INSTANCE" \
+    -- \
+    "aws:ResourceTag/ephemeral-ci:lab|string|spira-idle-lab")"
+run_sim "lab image: ec2:CreateImage + CreateTags on the new image and snapshot" "$(_sim_json \
+    ec2:CreateImage \
+    ec2:CreateTags \
+    -- \
+    "arn:aws:ec2:${REGION}::image/ami-00000000000000000" \
+    "arn:aws:ec2:${REGION}::snapshot/snap-00000000000000000" \
+    -- \
+    "aws:RequestTag/ephemeral-ci:lab-image|string|true" \
+    "aws:TagKeys|stringList|ephemeral-ci:lab-image" \
+    "ec2:CreateAction|string|CreateImage")"
+run_sim "lab image: ec2:DeregisterImage + DeleteSnapshot on lab images" "$(_sim_json \
+    ec2:DeregisterImage \
+    ec2:DeleteSnapshot \
+    -- \
+    "arn:aws:ec2:${REGION}::image/ami-00000000000000000" \
+    "arn:aws:ec2:${REGION}::snapshot/snap-00000000000000000" \
+    -- \
+    "aws:ResourceTag/ephemeral-ci:lab-image|string|true")"
+run_sim "lab image: ec2:DescribeSnapshots" "$(_sim_json \
+    ec2:DescribeSnapshots \
+    -- \
+    '*')"
+run_sim "lab image: ssm:PutParameter on LabImageId" "$(_sim_json \
+    ssm:PutParameter \
+    -- \
+    "arn:aws:ssm:${REGION}:${ACCOUNT}:parameter/ephemeral-ci/spill/LabImageId")"
+
 # ── Resource-tag verification ────────────────────────────────────────────────
 #
 # The TerminateInstances and SendCommand policies are conditioned on

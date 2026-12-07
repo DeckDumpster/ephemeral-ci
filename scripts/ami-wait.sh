@@ -30,13 +30,13 @@ wait_for_ami() {
                 return 0
                 ;;
             failed)
-                printf 'ami-build.sh: AMI %s reached state "failed" after %ss\n' \
+                printf 'ami-wait.sh: AMI %s reached state "failed" after %ss\n' \
                     "$ami_id" "$elapsed" >&2
                 return 1
                 ;;
         esac
         if [ "$elapsed" -gt "$AMI_WAIT_SECONDS" ]; then
-            printf 'ami-build.sh: AMI %s still "%s" after %ss (hang guard %ss)\n' \
+            printf 'ami-wait.sh: AMI %s still "%s" after %ss (hang guard %ss)\n' \
                 "$ami_id" "$state" "$elapsed" "$AMI_WAIT_SECONDS" >&2
             return 1
         fi

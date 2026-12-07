@@ -8,14 +8,15 @@ locals {
   spill_param_path = "/ephemeral-ci/spill"
 
   spill_params = {
-    SubnetIds            = join(",", [for k in ["a", "b", "c"] : aws_subnet.public[k].id])
-    SecurityGroupId      = aws_security_group.spill.id
-    LaunchTemplateId     = aws_launch_template.spill.id
-    LaunchTemplateName   = aws_launch_template.spill.name
-    InstanceProfileName  = aws_iam_instance_profile.spill.name
-    DeliverDocumentName  = aws_ssm_document.deliver_runner_token.name
-    DiagnoseDocumentName = aws_ssm_document.diagnose_runner.name
-    LabJoinDocumentName  = aws_ssm_document.lab_join.name
+    SubnetIds                = join(",", [for k in ["a", "b", "c"] : aws_subnet.public[k].id])
+    SecurityGroupId          = aws_security_group.spill.id
+    LaunchTemplateId         = aws_launch_template.spill.id
+    LaunchTemplateName       = aws_launch_template.spill.name
+    InstanceProfileName      = aws_iam_instance_profile.spill.name
+    DeliverDocumentName      = aws_ssm_document.deliver_runner_token.name
+    DiagnoseDocumentName     = aws_ssm_document.diagnose_runner.name
+    LabJoinDocumentName      = aws_ssm_document.lab_join.name
+    LabImagePrepDocumentName = aws_ssm_document.lab_image_prep.name
   }
 }
 
@@ -29,7 +30,8 @@ resource "aws_ssm_parameter" "spill" {
 
 # The image lab-launch (src/bin/lab-launch.rs) starts from: an image id, or
 # `canonical` for Canonical's Ubuntu 24.04. Terraform creates the parameter with
-# this first value and leaves later rewrites alone. The image is not a resource.
+# this first value and leaves later rewrites alone (src/bin/lab-image.rs writes
+# them). The image is not a resource.
 resource "aws_ssm_parameter" "lab_image" {
   name  = "${local.spill_param_path}/LabImageId"
   type  = "String"
