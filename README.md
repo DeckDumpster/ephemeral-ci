@@ -95,6 +95,15 @@ an image id, or `canonical` for Canonical's current Ubuntu 24.04; anything else
 refuses the run. It needs that parameter, the `ephemeral-ci-lab-join` document
 and its grants from `infra/terraform` applied.
 
+The `Lab image` workflow (`lab-image.yml`, dispatched with the lab's `name`)
+makes a running lab that image. It cleans the lab with the
+`ephemeral-ci-lab-image-prep` SSM document and refuses to image it while any
+identity or install item remains. Then it stops and images the lab, writes the new
+id to `LabImageId`, terminates the lab, and removes every image tagged
+`ephemeral-ci:lab-image=true` except the new one and the one it replaced.
+**The lab is spent:** once the prep is accepted it is terminated whether or not
+the image succeeds.
+
 **EC2 spill costs money.** On-demand `c7i.2xlarge` in us-west-2 is roughly
 $0.40/hr; spot is about a third of that and is the default, falling back to
 on-demand when spot is refused. A spot reclaim mid-job ends that job red with no
@@ -166,7 +175,8 @@ the shared reader.
 | `/ephemeral-ci/spill/DeliverDocumentName` | SSM document that delivers the runner token |
 | `/ephemeral-ci/spill/DiagnoseDocumentName` | SSM document `ec2-diag.sh` runs |
 | `/ephemeral-ci/spill/LabJoinDocumentName` | SSM document the lab launch waits on |
-| `/ephemeral-ci/spill/LabImageId` | the lab's image id, or `canonical`; Terraform sets it once and ignores later changes |
+| `/ephemeral-ci/spill/LabImagePrepDocumentName` | SSM document `lab-image.sh` cleans a lab with |
+| `/ephemeral-ci/spill/LabImageId` | the lab's image id, or `canonical`; Terraform sets it once, `lab-image.sh` rewrites it |
 
 #### Round VMs hold the hypervisor (`ROUND_VM_TAG`)
 

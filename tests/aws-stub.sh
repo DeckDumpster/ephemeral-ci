@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stub aws CLI for tests/reap.rs and tests/lab.rs, so no test reaches a real account.
+# Stub aws CLI for tests/reap.rs, tests/lab.rs and tests/lab_image.rs, so no test reaches a real account.
 #
 #   STUB_EC2_INSTANCES  JSON for describe-instances; unset means sts rejects the caller
 #   STUB_AWS_FAIL       ec2 subcommand that exits non-zero with an error
@@ -17,6 +17,13 @@
 #   STUB_AGENT_LATE     path; the first `ssm send-command` finds no SSM agent, later ones do
 #   STUB_AGENT_ABSENT   non-empty: no `ssm send-command` ever finds the SSM agent
 #   STUB_JOIN_FQDN      the tailnet name the instance reports
+#
+# The lab image (tests/lab_image.rs):
+#   STUB_PREP_OUTPUT    what the prep command printed
+#   STUB_IMAGES         path to the describe-images JSON
+#   STUB_IMAGE_STATE    state of the image just created (default available)
+#   STUB_IMAGE_LIST_FAILS  non-empty: listing the images fails
+#   STUB_PUT_PARAMETER  path to write the put-parameter value to
 [ -n "${STUB_AWS_ARGV:-}" ] && echo "$*" >> "$STUB_AWS_ARGV"
 if [ -z "${STUB_EC2_INSTANCES+x}" ]; then
   echo "An error occurred (InvalidClientTokenId): stub sts refused" >&2
@@ -30,7 +37,8 @@ fi
 case "$1 $2" in
   "ssm get-parameters-by-path")
     for kv in SubnetIds=subnet-a,subnet-b SecurityGroupId=sg-1 \
-              LaunchTemplateName=ephemeral-ci-spill LabJoinDocumentName=ephemeral-ci-lab-join; do
+              LaunchTemplateName=ephemeral-ci-spill LabJoinDocumentName=ephemeral-ci-lab-join \
+              LabImagePrepDocumentName=ephemeral-ci-lab-image-prep; do
       printf '/ephemeral-ci/spill/%s\t%s\n' "${kv%%=*}" "${kv#*=}"
     done
     image="${STUB_LAB_IMAGE-ami-lab}"
@@ -71,9 +79,28 @@ case "$1 $2" in
     echo cmd-1; exit 0 ;;
   "ssm get-command-invocation")
     case "$*" in
-      *StandardOutputContent*) printf 'tailnet-fqdn: %s\n' "${STUB_JOIN_FQDN:-}" ;;
+      *StandardOutputContent*)
+        if [ -n "${STUB_PREP_OUTPUT+x}" ]; then printf '%s\n' "$STUB_PREP_OUTPUT"
+        else printf 'tailnet-fqdn: %s\n' "${STUB_JOIN_FQDN:-}"; fi ;;
       *) [ -n "${STUB_WAITER_EXPIRES:-}" ] && { echo InProgress; exit 0; }
          echo "${STUB_JOIN_STATUS:-Success}" ;;
+    esac
+    exit 0 ;;
+  "ssm put-parameter")
+    while [ $# -gt 0 ]; do
+      [ "$1" = --value ] && printf '%s' "$2" > "$STUB_PUT_PARAMETER"
+      shift
+    done
+    exit 0 ;;
+  "ec2 stop-instances" | "ec2 deregister-image" | "ec2 delete-snapshot") exit 0 ;;
+  "ec2 create-image") echo ami-new; exit 0 ;;
+  "ec2 describe-images")
+    case "$*" in
+      *"Images[0].State"*) echo "${STUB_IMAGE_STATE:-available}" ;;
+      *) if [ -n "${STUB_IMAGE_LIST_FAILS:-}" ]; then
+           echo "An error occurred (RequestLimitExceeded): stub" >&2; exit 254
+         fi
+         cat "$STUB_IMAGES" ;;
     esac
     exit 0 ;;
 esac

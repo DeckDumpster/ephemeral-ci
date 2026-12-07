@@ -10,7 +10,8 @@ What `ssm.tf` and `testenv-resume.tf` declare was never in a CDK stack:
 Terraform created it.
 
 A lab is launched by the lab workflow and is not a Terraform resource, nor is
-its image; `ssm.tf` declares the parameter that names the image.
+its image (the lab image workflow cuts and removes images); `ssm.tf` declares the
+parameter that names the image.
 
 | Root | Runs as | State key |
 | --- | --- | --- |
