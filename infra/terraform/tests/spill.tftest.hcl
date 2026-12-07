@@ -157,6 +157,11 @@ run "spill_scripts_read_ids_from_ssm_parameters" {
   }
 
   assert {
+    condition     = aws_ssm_parameter.lab_image.name == "/ephemeral-ci/spill/LabImageId"
+    error_message = "lab-launch reads its image from /ephemeral-ci/spill/LabImageId"
+  }
+
+  assert {
     condition = alltrue([
       for r in [aws_iam_role_policy.spill, aws_iam_role_policy.ami_build] :
       strcontains(r.policy, "ssm:GetParametersByPath") && strcontains(r.policy, "parameter/ephemeral-ci/spill/*")

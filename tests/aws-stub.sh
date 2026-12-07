@@ -12,7 +12,10 @@
 #   STUB_FULL_SUBNET    subnet whose run-instances answers InsufficientInstanceCapacity
 #   STUB_JOIN_STATUS    join command status (default Success)
 #   STUB_WAITER_EXPIRES path; the first `ssm wait` runs out of attempts, later ones succeed
-#   STUB_WAITER_BLOCKS  `ec2 wait` or `ssm wait` that never returns
+#   STUB_WAITER_BLOCKS  `ssm send-command` or `ssm wait` that never returns
+#   STUB_LAB_IMAGE      the LabImageId parameter (default ami-lab); empty means absent
+#   STUB_AGENT_LATE     path; the first `ssm send-command` finds no SSM agent, later ones do
+#   STUB_AGENT_ABSENT   non-empty: no `ssm send-command` ever finds the SSM agent
 #   STUB_JOIN_FQDN      the tailnet name the instance reports
 [ -n "${STUB_AWS_ARGV:-}" ] && echo "$*" >> "$STUB_AWS_ARGV"
 if [ -z "${STUB_EC2_INSTANCES+x}" ]; then
@@ -30,6 +33,8 @@ case "$1 $2" in
               LaunchTemplateName=ephemeral-ci-spill LabJoinDocumentName=ephemeral-ci-lab-join; do
       printf '/ephemeral-ci/spill/%s\t%s\n' "${kv%%=*}" "${kv#*=}"
     done
+    image="${STUB_LAB_IMAGE-ami-lab}"
+    [ -n "$image" ] && printf '/ephemeral-ci/spill/LabImageId\t%s\n' "$image"
     exit 0 ;;
   "ssm get-parameter") echo ami-canonical; exit 0 ;;
   "ec2 run-instances")
@@ -55,7 +60,15 @@ case "$1 $2" in
     [ "${STUB_JOIN_STATUS:-Success}" = Success ] && exit 0
     echo "Waiter CommandExecuted failed: stub terminal failure" >&2
     exit 255 ;;
-  "ssm send-command") echo cmd-1; exit 0 ;;
+  "ssm send-command")
+    [ "${STUB_WAITER_BLOCKS:-}" = "$1 $2" ] && exec sleep 60
+    late="${STUB_AGENT_LATE:-}"
+    if [ -n "${STUB_AGENT_ABSENT:-}" ] || { [ -n "$late" ] && [ ! -e "$late" ]; }; then
+      [ -n "$late" ] && : > "$late"
+      echo "An error occurred (InvalidInstanceId) when calling the SendCommand operation: stub" >&2
+      exit 254
+    fi
+    echo cmd-1; exit 0 ;;
   "ssm get-command-invocation")
     case "$*" in
       *StandardOutputContent*) printf 'tailnet-fqdn: %s\n' "${STUB_JOIN_FQDN:-}" ;;

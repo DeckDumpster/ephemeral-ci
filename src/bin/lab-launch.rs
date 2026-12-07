@@ -1,9 +1,12 @@
 //! Launches one throwaway lab instance and returns once it has joined the
 //! tailnet. `.github/workflows/lab.yml` runs it under the spill role.
 //!
-//! The join is awaited with AWS waiters: `ec2 wait instance-status-ok` for the
-//! SSM agent, then the lab-join SSM document, which blocks on cloud-init and
-//! reports the name the tailnet assigned, under `ssm wait command-executed`.
+//! The image is the one the LabImageId spill parameter names: an image id, or
+//! `canonical` for Canonical's current Ubuntu 24.04.
+//!
+//! The join is awaited with the lab-join SSM document, which blocks on cloud-init
+//! and reports the name the tailnet assigned, under `ssm wait command-executed`.
+//! It is sent as soon as the SSM agent accepts it.
 //! Anything failing after the launch terminates the instance; a joined lab is
 //! left for the reaper.
 //!
@@ -24,14 +27,17 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
 
 const REGION: &str = "us-west-2";
-const IMAGE_PARAM: &str =
+const CANONICAL_IMAGE_PARAM: &str =
     "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id";
 const SPILL_PARAMS_SH: &str = "scripts/spill-params.sh";
 const TAILNET_SH: &str = "scripts/tailnet.sh";
 const ROOT_GIB: u32 = 60;
+/// Between sends of the join check while the SSM agent has yet to register.
+const AGENT_RETRY: Duration = Duration::from_secs(2);
 /// The reaper's MAX_AGE_HOURS default (scripts/reap.sh).
 const REAP_AGE_HOURS: u64 = 8;
 
@@ -42,6 +48,7 @@ struct Inputs {
 }
 
 struct Spill {
+    image: String,
     subnets: Vec<String>,
     security_group: String,
     launch_template: String,
@@ -215,18 +222,45 @@ done"#;
             "SecurityGroupId",
             "LaunchTemplateName",
             "LabJoinDocumentName",
+            "LabImageId",
         ],
     )?;
     let values: Vec<&str> = out.lines().collect();
-    let [subnets, security_group, launch_template, join_document] = values[..] else {
+    let [subnets, security_group, launch_template, join_document, image] = values[..] else {
         return Err(format!("unexpected spill parameters: {out:?}"));
     };
+    let is_image_id = image
+        .strip_prefix("ami-")
+        .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()));
+    if image != "canonical" && !is_image_id {
+        return Err(format!(
+            "SSM parameter LabImageId holds {image:?}: want an image id or canonical \
+             (terraform apply in infra/terraform writes it)"
+        ));
+    }
     Ok(Spill {
+        image: image.to_string(),
         subnets: subnets.split(',').map(String::from).collect(),
         security_group: security_group.to_string(),
         launch_template: launch_template.to_string(),
         join_document: join_document.to_string(),
     })
+}
+
+fn image_id(named: &str) -> Result<String, String> {
+    if named != "canonical" {
+        return Ok(named.to_string());
+    }
+    aws(&[
+        "ssm",
+        "get-parameter",
+        "--name",
+        CANONICAL_IMAGE_PARAM,
+        "--query",
+        "Parameter.Value",
+        "--output",
+        "text",
+    ])
 }
 
 /// The same single-use, ephemeral tag:round-vm key a spill runner gets.
@@ -380,8 +414,8 @@ fn run_instance(
     Err(format!("launch failed in every zone: {refused}"))
 }
 
-/// Run an AWS waiter, ended at the join deadline.
-fn wait(deadline: Instant, args: &[&str]) -> Result<(), String> {
+/// An AWS call, ended at the join deadline.
+fn aws_by(deadline: Instant, args: &[&str]) -> Result<String, String> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err("the deadline passed".to_string());
@@ -391,7 +425,7 @@ fn wait(deadline: Instant, args: &[&str]) -> Result<(), String> {
     let mut all = vec![seconds.as_str(), "aws"];
     all.extend_from_slice(args);
     all.extend(["--region", REGION]);
-    run("timeout", &all).map(drop)
+    run("timeout", &all)
 }
 
 /// Block until the instance reports its tailnet name. Each error names the step.
@@ -405,12 +439,7 @@ fn await_join(instance: &Instance, document: &str) -> Result<String, String> {
         |name: &'static str| move |e: String| format!("tailnet join not confirmed: {name}: {e}");
     let id = instance.id.as_str();
 
-    wait(
-        deadline,
-        &["ec2", "wait", "instance-status-ok", "--instance-ids", id],
-    )
-    .map_err(step("wait for the instance status checks"))?;
-    let command = aws(&[
+    let send = [
         "ssm",
         "send-command",
         "--instance-ids",
@@ -421,8 +450,20 @@ fn await_join(instance: &Instance, document: &str) -> Result<String, String> {
         "Command.CommandId",
         "--output",
         "text",
-    ])
-    .map_err(step("send the join check"))?;
+    ];
+    // send-command answers InvalidInstanceId until the instance's SSM agent has
+    // registered, and the CLI has no waiter for that. Any other refusal is final.
+    let command = loop {
+        match aws_by(deadline, &send) {
+            Ok(command) => break command,
+            Err(e)
+                if e.contains("(InvalidInstanceId)") && Instant::now() + AGENT_RETRY < deadline =>
+            {
+                thread::sleep(AGENT_RETRY);
+            }
+            Err(e) => return Err(step("send the join check")(e)),
+        }
+    };
 
     let invocation = ["--command-id", command.as_str(), "--instance-id", id];
     let read = |query: &str| {
@@ -436,7 +477,7 @@ fn await_join(instance: &Instance, document: &str) -> Result<String, String> {
     waiter.extend(invocation);
     // The CLI waiter gives up after 100s; while the command is still running,
     // wait again until the deadline. Any other waiter failure is final.
-    while let Err(e) = wait(deadline, &waiter) {
+    while let Err(e) = aws_by(deadline, &waiter) {
         let status = read("Status").map_err(waiting)?;
         let running = matches!(status.as_str(), "Pending" | "InProgress" | "Delayed");
         if !running || !e.contains("Max attempts exceeded") {
@@ -508,16 +549,7 @@ fn launch_lab(inputs: &Inputs) -> Result<(), String> {
         }
     }
     let spill = spill_params()?;
-    let image = aws(&[
-        "ssm",
-        "get-parameter",
-        "--name",
-        IMAGE_PARAM,
-        "--query",
-        "Parameter.Value",
-        "--output",
-        "text",
-    ])?;
+    let image = image_id(&spill.image)?;
     let instance = {
         let ud = SecretFile::new(&user_data(inputs, &mint_key()?))?;
         run_instance(inputs, &spill, &image, &ud)?
