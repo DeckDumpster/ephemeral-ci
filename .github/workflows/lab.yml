@@ -1,8 +1,10 @@
 name: Lab machine
 
-# One run gives one throwaway Ubuntu 24.04 machine on the tailnet, as
+# One run gives one throwaway Ubuntu machine on the tailnet, as
 # `lab-host: ubuntu@<FQDN>` in the log and the job summary, from the image
-# /ephemeral-ci/spill/LabImageId names. Nothing tears it
+# /ephemeral-ci/spill/LabImageId names, or from Canonical's with from-canonical.
+# The host must run ubuntu-release (26.04 LTS, the Spira host's, by default); the
+# log prints `ubuntu-release:` and a host on another release fails the run. Nothing tears it
 # down: the spill reaper terminates it once it is 8 hours old (scripts/reap.sh).
 #
 # workflow_dispatch only: every run costs money.
@@ -22,6 +24,15 @@ on:
         description: Tailnet hostname; lowercase, digits and hyphens, not spill-*.
         type: string
         default: spira-idle-lab
+      ubuntu-release:
+        description: Ubuntu release the host must run (LTS).
+        type: choice
+        options: ["26.04", "24.04"]
+        default: "26.04"
+      from-canonical:
+        description: Launch Canonical's current image for the release, whatever LabImageId holds.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +46,8 @@ jobs:
       LAB_SSH_PUBLIC_KEY: ${{ inputs.ssh-public-key }}
       LAB_INSTANCE_TYPE: ${{ inputs.instance-type }}
       LAB_NAME: ${{ inputs.name }}
+      LAB_UBUNTU_RELEASE: ${{ inputs.ubuntu-release }}
+      LAB_FROM_CANONICAL: ${{ inputs.from-canonical }}
     steps:
       - uses: actions/checkout@v4
 

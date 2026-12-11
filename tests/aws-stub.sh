@@ -17,6 +17,7 @@
 #   STUB_AGENT_LATE     path; the first `ssm send-command` finds no SSM agent, later ones do
 #   STUB_AGENT_ABSENT   non-empty: no `ssm send-command` ever finds the SSM agent
 #   STUB_JOIN_FQDN      the tailnet name the instance reports
+#   STUB_JOIN_RELEASE   the VERSION_ID the instance reports (default 26.04); empty means no line
 #
 # The lab image (tests/lab_image.rs):
 #   STUB_PREP_OUTPUT    what the prep command printed
@@ -46,7 +47,13 @@ case "$1 $2" in
     [ -s "${STUB_PUT_PARAMETER:-}" ] && image="$(cat "$STUB_PUT_PARAMETER")"
     [ -n "$image" ] && printf '/ephemeral-ci/spill/LabImageId\t%s\n' "$image"
     exit 0 ;;
-  "ssm get-parameter") echo ami-canonical; exit 0 ;;
+  "ssm get-parameter")
+    case "$*" in
+      */ubuntu/server/24.04/*) echo ami-canonical-24.04 ;;
+      */ubuntu/server/26.04/*) echo ami-canonical-26.04 ;;
+      *) echo ami-canonical ;;
+    esac
+    exit 0 ;;
   "ec2 run-instances")
     if [[ " $* " == *" --subnet-id ${STUB_FULL_SUBNET:-none} "* ]]; then
       echo "An error occurred (InsufficientInstanceCapacity): stub" >&2
@@ -83,7 +90,11 @@ case "$1 $2" in
     case "$*" in
       *StandardOutputContent*)
         if [ -n "${STUB_PREP_OUTPUT+x}" ]; then printf '%s\n' "$STUB_PREP_OUTPUT"
-        else printf 'tailnet-fqdn: %s\n' "${STUB_JOIN_FQDN:-}"; fi ;;
+        else
+          release="${STUB_JOIN_RELEASE-26.04}"
+          [ -n "$release" ] && printf 'ubuntu-release: %s\n' "$release"
+          printf 'tailnet-fqdn: %s\n' "${STUB_JOIN_FQDN:-}"
+        fi ;;
       *) [ -n "${STUB_WAITER_EXPIRES:-}" ] && { echo InProgress; exit 0; }
          echo "${STUB_JOIN_STATUS:-Success}" ;;
     esac

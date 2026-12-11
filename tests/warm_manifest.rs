@@ -19,5 +19,8 @@ fn dumpstar_flake_is_a_bake_input() {
         .arg(&manifest)
         .status()
         .expect("run jq");
-    assert!(status.success(), "dumpstar lockfiles must list flake.nix and flake.lock");
+    assert!(
+        status.success(),
+        "dumpstar lockfiles must list flake.nix and flake.lock"
+    );
 }
