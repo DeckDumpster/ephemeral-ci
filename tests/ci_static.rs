@@ -38,13 +38,24 @@ fn write_script(path: &Path, body: &str, mode: u32) {
 #[test]
 fn shebang_script_without_execute_bit_fails_naming_it() {
     let dir = scratch("nonexec");
-    write_script(&dir.join("scripts/good.sh"), "#!/usr/bin/env bash\n:\n", 0o755);
-    write_script(&dir.join("scripts/bad.sh"), "#!/usr/bin/env bash\n:\n", 0o644);
+    write_script(
+        &dir.join("scripts/good.sh"),
+        "#!/usr/bin/env bash\n:\n",
+        0o755,
+    );
+    write_script(
+        &dir.join("scripts/bad.sh"),
+        "#!/usr/bin/env bash\n:\n",
+        0o644,
+    );
     let out = run_static(&dir);
-    let text = String::from_utf8_lossy(&out.stdout).to_string()
-        + &String::from_utf8_lossy(&out.stderr);
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "expected failure: {text}");
-    assert!(text.contains("scripts/bad.sh"), "must name the file: {text}");
+    assert!(
+        text.contains("scripts/bad.sh"),
+        "must name the file: {text}"
+    );
     assert!(!text.contains("scripts/good.sh"), "good file named: {text}");
 }
 
@@ -53,17 +64,20 @@ fn executable_script_without_shebang_fails_naming_it() {
     let dir = scratch("noshebang");
     write_script(&dir.join("scripts/bare.sh"), "echo hi\n", 0o755);
     let out = run_static(&dir);
-    let text = String::from_utf8_lossy(&out.stdout).to_string()
-        + &String::from_utf8_lossy(&out.stderr);
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "expected failure: {text}");
-    assert!(text.contains("scripts/bare.sh"), "must name the file: {text}");
+    assert!(
+        text.contains("scripts/bare.sh"),
+        "must name the file: {text}"
+    );
 }
 
 #[test]
 fn this_repository_passes_its_own_static_checks() {
     let out = run_static(Path::new(ROOT));
-    let text = String::from_utf8_lossy(&out.stdout).to_string()
-        + &String::from_utf8_lossy(&out.stderr);
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "static checks failed: {text}");
 }
 

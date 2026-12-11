@@ -2,7 +2,10 @@
 //! tailnet. `.github/workflows/lab.yml` runs it under the spill role.
 //!
 //! The image is the one the LabImageId spill parameter names: an image id, or
-//! `canonical` for Canonical's current Ubuntu 24.04.
+//! `canonical` for Canonical's current image of the release asked. With
+//! LAB_FROM_CANONICAL true it is Canonical's image whatever the parameter holds.
+//! The host must report the release asked (its /etc/os-release VERSION_ID, read
+//! by the join check); a host on another release fails the run.
 //!
 //! The join is awaited with the lab-join SSM document, which blocks on cloud-init
 //! and reports the name the tailnet assigned, under `ssm wait command-executed`.
@@ -18,6 +21,8 @@
 //!   LAB_SSH_PUBLIC_KEY        one OpenSSH public key line (required)
 //!   LAB_INSTANCE_TYPE         default m7i.xlarge
 //!   LAB_NAME                  default spira-idle-lab
+//!   LAB_UBUNTU_RELEASE        24.04 or 26.04 (required; lab.yml's input holds the default)
+//!   LAB_FROM_CANONICAL        true or false (required; lab.yml's input holds the default)
 //!   TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET   read by scripts/tailnet.sh
 //!   LAB_JOIN_DEADLINE_SECONDS default 600, counted from the launch
 
@@ -35,8 +40,9 @@ use ephemeral_ci_tests::{
     var_or, SPILL_PARAMS_SH,
 };
 
-const CANONICAL_IMAGE_PARAM: &str =
-    "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id";
+/// The releases `ubuntu-release` admits; the spill role may read Canonical's
+/// image parameter for each of them (spill-role.policy.json.tftpl).
+const RELEASES: [&str; 2] = ["24.04", "26.04"];
 const TAILNET_SH: &str = "scripts/tailnet.sh";
 const ROOT_GIB: u32 = 60;
 /// Between sends of the join check while the SSM agent has yet to register.
@@ -48,6 +54,8 @@ struct Inputs {
     ssh_key: String,
     instance_type: String,
     name: String,
+    release: String,
+    from_canonical: bool,
 }
 
 struct Spill {
@@ -88,7 +96,25 @@ fn inputs() -> Result<Inputs, String> {
     if !is_public_key(&ssh_key) {
         return Err("ssh-public-key refused: want one OpenSSH public key line".to_string());
     }
+    let release = var_or("LAB_UBUNTU_RELEASE", "");
+    if !RELEASES.contains(&release.as_str()) {
+        return Err(format!(
+            "ubuntu-release {release:?} refused: want one of {}",
+            RELEASES.join(", ")
+        ));
+    }
+    let from_canonical = match var_or("LAB_FROM_CANONICAL", "").as_str() {
+        "true" => true,
+        "false" => false,
+        other => {
+            return Err(format!(
+                "from-canonical {other:?} refused: want true or false"
+            ))
+        }
+    };
     Ok(Inputs {
+        release,
+        from_canonical,
         ssh_key,
         instance_type,
         name,
@@ -190,15 +216,19 @@ fn spill_params() -> Result<Spill, String> {
     })
 }
 
-fn image_id(named: &str) -> Result<String, String> {
-    if named != "canonical" {
+fn image_id(inputs: &Inputs, named: &str) -> Result<String, String> {
+    if named != "canonical" && !inputs.from_canonical {
         return Ok(named.to_string());
     }
+    let param = format!(
+        "/aws/service/canonical/ubuntu/server/{}/stable/current/amd64/hvm/ebs-gp3/ami-id",
+        inputs.release
+    );
     aws(&[
         "ssm",
         "get-parameter",
         "--name",
-        CANONICAL_IMAGE_PARAM,
+        &param,
         "--query",
         "Parameter.Value",
         "--output",
@@ -357,8 +387,9 @@ fn run_instance(
     Err(format!("launch failed in every zone: {refused}"))
 }
 
-/// Block until the instance reports its tailnet name. Each error names the step.
-fn await_join(instance: &Instance, document: &str) -> Result<String, String> {
+/// Block until the instance reports its tailnet name and its Ubuntu release.
+/// Each error names the step.
+fn await_join(instance: &Instance, document: &str) -> Result<(String, String), String> {
     let limit = var_or("LAB_JOIN_DEADLINE_SECONDS", "600");
     let limit: u64 = limit
         .parse()
@@ -398,17 +429,23 @@ fn await_join(instance: &Instance, document: &str) -> Result<String, String> {
 
     let output = command_invocation(&command, id, "StandardOutputContent")
         .map_err(step("read the join check"))?;
-    output
-        .lines()
-        .find_map(|l| l.strip_prefix("tailnet-fqdn: "))
-        .map(str::trim)
-        .filter(|f| {
-            !f.is_empty()
-                && f.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-        })
-        .map(String::from)
-        .ok_or_else(|| step("read the join check")(format!("no tailnet name in {output:?}")))
+    let field = |key: &str, allowed: fn(char) -> bool| {
+        output
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(str::trim)
+            .filter(|f| !f.is_empty() && f.chars().all(allowed))
+            .map(String::from)
+    };
+    let fqdn = field("tailnet-fqdn: ", |c| {
+        c.is_ascii_alphanumeric() || c == '-' || c == '.'
+    })
+    .ok_or_else(|| step("read the join check")(format!("no tailnet name in {output:?}")))?;
+    let release =
+        field("ubuntu-release: ", |c| c.is_ascii_digit() || c == '.').ok_or_else(|| {
+            step("read the join check")(format!("no ubuntu-release line in {output:?}"))
+        })?;
+    Ok((fqdn, release))
 }
 
 fn reap_time(launch_time: &str) -> Result<String, String> {
@@ -427,10 +464,19 @@ fn confirm_and_report(inputs: &Inputs, spill: &Spill, instance: &Instance) -> Re
         "lab-launch: launched {}; waiting for it to join the tailnet",
         instance.id
     );
-    let fqdn = await_join(instance, &spill.join_document)?;
+    let (fqdn, release) = await_join(instance, &spill.join_document)?;
+    if release != inputs.release {
+        return Err(format!(
+            "the host runs Ubuntu {release} but the run asked for {asked}: the image is not a \
+             {asked} image. Dispatch with ubuntu-release set to {release}, the image's release; \
+             or with from-canonical true to launch Canonical's {asked} image, then image that lab \
+             with lab-image.yml so LabImageId names a {asked} image",
+            asked = inputs.release
+        ));
+    }
     let report = format!(
-        "instance-id: {}\ninstance-type: {}\nlab-host: ubuntu@{fqdn}\nlaunched: {}\n\
-         reaper may terminate it from: {}\n",
+        "instance-id: {}\ninstance-type: {}\nlab-host: ubuntu@{fqdn}\nubuntu-release: {release}\n\
+         launched: {}\nreaper may terminate it from: {}\n",
         instance.id,
         inputs.instance_type,
         instance.launch_time,
@@ -448,7 +494,7 @@ fn launch_lab(inputs: &Inputs) -> Result<(), String> {
         }
     }
     let spill = spill_params()?;
-    let image = image_id(&spill.image)?;
+    let image = image_id(inputs, &spill.image)?;
     let instance = {
         let ud = SecretFile::new(&user_data(inputs, &mint_key()?))?;
         run_instance(inputs, &spill, &image, &ud)?

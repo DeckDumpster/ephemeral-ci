@@ -29,7 +29,7 @@ resource "aws_ssm_parameter" "spill" {
 }
 
 # The image lab-launch (src/bin/lab-launch.rs) starts from: an image id, or
-# `canonical` for Canonical's Ubuntu 24.04. Terraform creates the parameter with
+# `canonical` for Canonical's image of the release the run asks for. Terraform creates the parameter with
 # this first value and leaves later rewrites alone (src/bin/lab-image.rs writes
 # them). The image is not a resource.
 resource "aws_ssm_parameter" "lab_image" {

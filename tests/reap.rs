@@ -596,10 +596,7 @@ fn stopped_young_lab_is_terminated_and_named_a_lab() {
     let r = h.run(8);
     let err = stderr(&r);
     assert!(h.terminated().contains("i-spill"), "{err}");
-    assert!(
-        err.contains("i-spill (lab spira-idle-lab, 0h, ~$"),
-        "{err}"
-    );
+    assert!(err.contains("i-spill (lab spira-idle-lab, 0h, ~$"), "{err}");
 }
 
 /// The Name tag AMI builders carry does not take a lab out of the lab rules.

@@ -45,6 +45,9 @@ impl Lab {
         let env = [
             ("PATH", path),
             ("LAB_SSH_PUBLIC_KEY", KEY.to_string()),
+            // The workflow's input defaults.
+            ("LAB_UBUNTU_RELEASE", "26.04".to_string()),
+            ("LAB_FROM_CANONICAL", "false".to_string()),
             ("TS_OAUTH_CLIENT_ID", "client-id".to_string()),
             ("TS_OAUTH_SECRET", OAUTH_SECRET.to_string()),
             ("STUB_EC2_INSTANCES", "[]".to_string()),
@@ -166,7 +169,65 @@ fn the_value_canonical_launches_the_image_canonicals_parameter_returns() {
     lab.set("STUB_LAB_IMAGE", "canonical");
     let out = lab.run();
     assert!(out.status.success(), "{}", text(&out));
-    assert_eq!(lab.launch_arg("--image-id"), "ami-canonical");
+    assert_eq!(lab.launch_arg("--image-id"), "ami-canonical-26.04");
+    let calls = lab.read("aws-argv");
+    assert!(calls.contains("/ubuntu/server/26.04/"), "{calls}");
+    assert!(!calls.contains("/ubuntu/server/24.04/"), "{calls}");
+}
+
+#[test]
+fn the_value_canonical_resolves_to_the_release_asked() {
+    let mut lab = Lab::new("canonical24");
+    lab.set("STUB_LAB_IMAGE", "canonical");
+    lab.set("LAB_UBUNTU_RELEASE", "24.04");
+    lab.set("STUB_JOIN_RELEASE", "24.04");
+    let out = lab.run();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lab.launch_arg("--image-id"), "ami-canonical-24.04");
+    let calls = lab.read("aws-argv");
+    assert!(!calls.contains("/ubuntu/server/26.04/"), "{calls}");
+}
+
+#[test]
+fn from_canonical_launches_canonicals_image_not_the_one_named() {
+    let mut lab = Lab::new("fromcanonical");
+    lab.set("LAB_FROM_CANONICAL", "true");
+    let out = lab.run();
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lab.launch_arg("--image-id"), "ami-canonical-26.04");
+}
+
+#[test]
+fn a_host_on_another_release_fails_the_run_and_is_terminated() {
+    let mut lab = Lab::new("wrongrelease");
+    lab.set("STUB_JOIN_RELEASE", "24.04");
+    let out = lab.run();
+    assert!(!out.status.success(), "{}", text(&out));
+    let said = text(&out);
+    for want in [
+        "24.04",
+        "26.04",
+        "ubuntu-release",
+        "from-canonical",
+        "lab-image.yml",
+    ] {
+        assert!(said.contains(want), "{want} not in {said}");
+    }
+    assert!(!said.contains("lab-host:"), "{said}");
+    assert!(lab.read("terminated").contains("--instance-ids i-lab"));
+    let calls = lab.read("aws-argv");
+    assert_eq!(calls.matches("run-instances").count(), 1, "{calls}");
+    assert!(!calls.contains("/aws/service/canonical/"), "{calls}");
+}
+
+#[test]
+fn a_join_output_without_a_release_line_fails_the_run_and_is_terminated() {
+    let mut lab = Lab::new("norelease");
+    lab.set("STUB_JOIN_RELEASE", "");
+    let out = lab.run();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("ubuntu-release"), "{}", text(&out));
+    assert!(lab.read("terminated").contains("--instance-ids i-lab"));
 }
 
 #[test]
@@ -271,6 +332,7 @@ fn success_prints_the_host_the_instance_reports_and_when_it_may_be_reaped() {
     for said in [stdout, lab.read("summary")] {
         for want in [
             &format!("lab-host: ubuntu@{FQDN}"),
+            "ubuntu-release: 26.04",
             "i-lab",
             "m7i.xlarge",
             "2026-12-07T10:00:00",
@@ -300,7 +362,7 @@ fn bad_inputs_are_refused_before_any_aws_or_curl_call() {
     let two_lines = format!("{KEY}\n{KEY}");
     // An ed25519 key cut short at a base64 boundary, and an invented type.
     let truncated = &KEY[..52];
-    let cases: [(&str, &str); 10] = [
+    let cases: [(&str, &str); 14] = [
         ("LAB_NAME", "spill-x"),
         ("LAB_NAME", "Lab_One"),
         ("LAB_SSH_PUBLIC_KEY", ""),
@@ -314,6 +376,10 @@ fn bad_inputs_are_refused_before_any_aws_or_curl_call() {
         ("LAB_SSH_PUBLIC_KEY", truncated),
         ("LAB_SSH_PUBLIC_KEY", "sk-x AAAABHNrLXgAAAAB"),
         ("LAB_INSTANCE_TYPE", "m7i.xlarge --dry-run"),
+        ("LAB_UBUNTU_RELEASE", "22.04"),
+        ("LAB_UBUNTU_RELEASE", ""),
+        ("LAB_UBUNTU_RELEASE", "26.04 "),
+        ("LAB_FROM_CANONICAL", "yes"),
     ];
     for (i, (var, value)) in cases.iter().enumerate() {
         let mut lab = Lab::new(&format!("refused{i}"));
@@ -425,6 +491,12 @@ fn an_ssm_agent_that_never_registers_fails_the_send_and_terminates_the_instance(
 /// the instance would, with `/home/ubuntu` and `/run` moved under the test
 /// directory and the host's tools stubbed. Returns the document's run.
 fn first_boot_then_join_check(lab: &Lab, tailscale_up_exit: u8) -> Output {
+    let os_release = lab.dir.join("os-release");
+    fs::write(
+        &os_release,
+        "NAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\nVERSION=\"26.04 LTS\"\n",
+    )
+    .unwrap();
     let out = lab.run();
     assert!(out.status.success(), "{}", text(&out));
     let root = lab.dir.join("instance");
@@ -454,7 +526,8 @@ esac"#
         // `/run/` first: the test directory's own path may contain it.
         let moved = script
             .replace("/run/", &format!("{}/", run.display()))
-            .replace("/home/ubuntu", &home.display().to_string());
+            .replace("/home/ubuntu", &home.display().to_string())
+            .replace("/etc/os-release", &os_release.display().to_string());
         Command::new("bash")
             .args(["-c", &moved])
             .env("PATH", &path)
@@ -490,7 +563,7 @@ fn the_join_check_reports_the_name_the_tailnet_assigned() {
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "tailnet-fqdn: spira-idle-lab-1.tail.ts.net\n"
+        "ubuntu-release: 26.04\ntailnet-fqdn: spira-idle-lab-1.tail.ts.net\n"
     );
 }
 

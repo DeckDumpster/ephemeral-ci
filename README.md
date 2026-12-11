@@ -91,8 +91,13 @@ Without the lab tag it is an orphan and goes after 15 minutes.
 The `Lab machine` workflow (`lab.yml`, dispatched with `ssh-public-key`) launches
 such a lab from the image `/ephemeral-ci/spill/LabImageId` names and joins it to
 the tailnet; its log and job summary print `lab-host: ubuntu@<FQDN>`. The value is
-an image id, or `canonical` for Canonical's current Ubuntu 24.04; anything else
-refuses the run. It needs that parameter, the `ephemeral-ci-lab-join` document
+an image id, or `canonical` for Canonical's current image of the release asked;
+anything else refuses the run. The run asks for an Ubuntu release (`ubuntu-release`,
+26.04 by default, the release the Spira host runs; or 24.04) and prints the one the
+host reports as `ubuntu-release: <VERSION_ID>`. A host on another release fails the
+run and is terminated: dispatch with `ubuntu-release` set to the image's release, or
+with `from-canonical` true (Canonical's image for the release, whatever `LabImageId`
+holds) and then image that lab with `lab-image.yml`. It needs that parameter, the `ephemeral-ci-lab-join` document
 and its grants from `infra/terraform` applied.
 
 The `Lab image` workflow (`lab-image.yml`, dispatched with the lab's `name`)

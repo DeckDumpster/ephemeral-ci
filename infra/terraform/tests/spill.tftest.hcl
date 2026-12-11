@@ -350,11 +350,14 @@ run "spill_role_reads_only_canonicals_ubuntu_image_parameter" {
       for st in jsondecode(aws_iam_role_policy.spill.policy).Statement : jsonencode(st)
       if anytrue([for a in flatten([st.Action]) : contains(["ssm:GetParameter", "ssm:GetParameters"], a)])
       ] == [jsonencode({
-        Action   = ["ssm:GetParameters", "ssm:GetParameter"]
-        Effect   = "Allow"
-        Resource = "arn:aws:ssm:us-west-2::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+        Action = ["ssm:GetParameters", "ssm:GetParameter"]
+        Effect = "Allow"
+        Resource = [
+          "arn:aws:ssm:us-west-2::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id",
+          "arn:aws:ssm:us-west-2::parameter/aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id",
+        ]
     })]
-    error_message = "the spill role may get Canonical's Ubuntu 24.04 image parameter and no other"
+    error_message = "the spill role may get Canonical's Ubuntu 24.04 and 26.04 image parameters and no other"
   }
 }
 
