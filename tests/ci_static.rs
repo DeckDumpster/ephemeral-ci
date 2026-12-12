@@ -120,7 +120,10 @@ fn misformatted_tftest_under_infra_terraform_fails_naming_it() {
     let text =
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "expected failure: {text}");
-    assert!(text.contains("bad.tftest.hcl"), "must name the file: {text}");
+    assert!(
+        text.contains("bad.tftest.hcl"),
+        "must name the file: {text}"
+    );
 }
 
 #[test]
@@ -132,5 +135,43 @@ fn ci_infra_job_and_checks_row_name_the_terraform_fmt_script() {
     assert!(
         read(".spira/checks.toml").contains("bash scripts/ci-terraform-fmt.sh"),
         "checks.toml row must run the script"
+    );
+}
+
+/// The text of one job in ci.yml: from its `  <name>:` line to the next job.
+fn ci_job(name: &str) -> String {
+    let yml = read(".github/workflows/ci.yml");
+    let body: Vec<&str> = yml
+        .lines()
+        .skip_while(|l| *l != format!("  {name}:"))
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with("   ") || l.starts_with("  #"))
+        .collect();
+    assert!(!body.is_empty(), "ci.yml has no job {name}");
+    body.join("\n")
+}
+
+// `cargo test` runs the real format check above, so its job needs the binary.
+#[test]
+fn ci_job_running_cargo_test_installs_the_infra_jobs_terraform() {
+    let setup = |job: &str| {
+        let text = ci_job(job);
+        let start = text
+            .find("uses: hashicorp/setup-terraform@")
+            .unwrap_or_else(|| panic!("job {job} installs no terraform"));
+        let step: Vec<String> = text[start..]
+            .lines()
+            .take_while(|l| !l.trim().is_empty() && !l.trim_start().starts_with("- "))
+            .map(|l| l.trim().to_string())
+            .collect();
+        (start, step)
+    };
+    let (at, step) = setup("test");
+    assert_eq!(step, setup("infra").1);
+    assert!(
+        at < ci_job("test")
+            .find("cargo test")
+            .expect("test job runs cargo"),
+        "terraform must be installed before cargo test"
     );
 }
