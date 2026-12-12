@@ -14,13 +14,13 @@ fn read(rel: &str) -> String {
     fs::read_to_string(Path::new(ROOT).join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"))
 }
 
-fn run_static(root: &Path) -> Output {
+fn run_script(script: &str, root: &Path) -> Output {
     Command::new("bash")
-        .arg(Path::new(ROOT).join("scripts/ci-static.sh"))
+        .arg(Path::new(ROOT).join(script))
         .arg("--root")
         .arg(root)
         .output()
-        .expect("run scripts/ci-static.sh")
+        .unwrap_or_else(|e| panic!("run {script}: {e}"))
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
@@ -48,7 +48,7 @@ fn shebang_script_without_execute_bit_fails_naming_it() {
         "#!/usr/bin/env bash\n:\n",
         0o644,
     );
-    let out = run_static(&dir);
+    let out = run_script("scripts/ci-static.sh", &dir);
     let text =
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "expected failure: {text}");
@@ -63,7 +63,7 @@ fn shebang_script_without_execute_bit_fails_naming_it() {
 fn executable_script_without_shebang_fails_naming_it() {
     let dir = scratch("noshebang");
     write_script(&dir.join("scripts/bare.sh"), "echo hi\n", 0o755);
-    let out = run_static(&dir);
+    let out = run_script("scripts/ci-static.sh", &dir);
     let text =
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "expected failure: {text}");
@@ -75,7 +75,7 @@ fn executable_script_without_shebang_fails_naming_it() {
 
 #[test]
 fn this_repository_passes_its_own_static_checks() {
-    let out = run_static(Path::new(ROOT));
+    let out = run_script("scripts/ci-static.sh", Path::new(ROOT));
     let text =
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "static checks failed: {text}");
@@ -97,15 +97,6 @@ fn ci_checks_row_and_testenv_tier_all_name_the_script() {
     );
 }
 
-fn run_fmt(root: &Path) -> Output {
-    Command::new("bash")
-        .arg(Path::new(ROOT).join("scripts/ci-terraform-fmt.sh"))
-        .arg("--root")
-        .arg(root)
-        .output()
-        .expect("run scripts/ci-terraform-fmt.sh")
-}
-
 #[test]
 fn misformatted_tftest_under_infra_terraform_fails_naming_it() {
     let dir = scratch("tffmt");
@@ -116,7 +107,7 @@ fn misformatted_tftest_under_infra_terraform_fails_naming_it() {
         "run \"x\" {\ncommand   =   plan\n}\n",
     )
     .unwrap();
-    let out = run_fmt(&dir);
+    let out = run_script("scripts/ci-terraform-fmt.sh", &dir);
     let text =
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "expected failure: {text}");
@@ -129,7 +120,7 @@ fn misformatted_tftest_under_infra_terraform_fails_naming_it() {
 #[test]
 fn ci_infra_job_and_checks_row_name_the_terraform_fmt_script() {
     assert!(
-        read(".github/workflows/ci.yml").contains("run: bash scripts/ci-terraform-fmt.sh"),
+        ci_job("infra").contains("run: bash scripts/ci-terraform-fmt.sh"),
         "ci.yml infra job must run the script"
     );
     assert!(
