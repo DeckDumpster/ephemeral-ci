@@ -117,9 +117,6 @@ jobs:
       - name: workflow script paths exist
         run: bash scripts/test-workflow-paths.sh
 
-      # Rust suites (tests/*.rs): the reap suite against a stubbed curl (age and
-      # enumeration paths; the bash suite covers the busy check and the
-      # VM-to-runner correlation), and the guard that no *.py is tracked.
       # tests/ci_static.rs runs the infra job's format check, so this job
       # installs the same Terraform (sp-bn9ou5).
       - uses: hashicorp/setup-terraform@v3
@@ -127,6 +124,9 @@ jobs:
           terraform_version: 1.16.6
           terraform_wrapper: false
 
+      # Rust suites (tests/*.rs): the reap suite against a stubbed curl (age and
+      # enumeration paths; the bash suite covers the busy check and the
+      # VM-to-runner correlation), and the guard that no *.py is tracked.
       - name: rust tests
         run: cargo test --locked
 
