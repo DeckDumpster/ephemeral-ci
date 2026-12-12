@@ -137,7 +137,7 @@ jobs:
           terraform_wrapper: false
 
       - name: terraform fmt
-        run: terraform -chdir=infra/terraform fmt -check -recursive
+        run: bash scripts/ci-terraform-fmt.sh
 
       - name: terraform validate and test (spill, backup)
         run: |

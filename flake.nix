@@ -5,10 +5,16 @@
   outputs = { self, nixpkgs }:
     let
       system = "x86_64-linux";
-      pkgs = import nixpkgs { inherit system; };
+      # terraform is BSL-licensed (unfree); allow that one package only. The pinned
+      # nixpkgs revision carries 1.16.6, the version ci.yml's `infra` job pins.
+      pkgs = import nixpkgs {
+        inherit system;
+        config.allowUnfreePredicate = p: (nixpkgs.lib.getName p) == "terraform";
+      };
     in {
       devShells.${system}.default = pkgs.mkShell {
         packages = [
+          pkgs.terraform
         ];
       };
     };
