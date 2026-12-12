@@ -39,7 +39,9 @@
         '') providers);
 
       # No `direct` block: a provider missing from the mirror fails, never downloads.
-      terraformRc = pkgs.writeText "terraformrc" ''
+      # It sits in a bin/ on PATH so that `work checks`, which reuses a cached shell
+      # while its PATH directories exist, rebuilds once the mirror is collected.
+      terraformRc = pkgs.writeTextDir "bin/terraformrc" ''
         provider_installation {
           filesystem_mirror {
             path = "${providerMirror}"
@@ -50,8 +52,9 @@
       devShells.${system}.default = pkgs.mkShell {
         packages = [
           pkgs.terraform
+          terraformRc
         ];
-        TF_CLI_CONFIG_FILE = "${terraformRc}";
+        TF_CLI_CONFIG_FILE = "${terraformRc}/bin/terraformrc";
       };
     };
 }

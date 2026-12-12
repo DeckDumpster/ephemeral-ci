@@ -11,5 +11,6 @@ budget_ms = 3000
 
 [[check]]
 name = "terraform-test"
+# Measured 30-37s on a 32-core host at load 40.
 run = "bash scripts/ci-terraform-test.sh"
 budget_ms = 120000
