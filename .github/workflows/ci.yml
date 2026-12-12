@@ -117,6 +117,13 @@ jobs:
       - name: workflow script paths exist
         run: bash scripts/test-workflow-paths.sh
 
+      # tests/ci_static.rs runs the infra job's format check, so this job
+      # installs the same Terraform (sp-bn9ou5).
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.16.6
+          terraform_wrapper: false
+
       # Rust suites (tests/*.rs): the reap suite against a stubbed curl (age and
       # enumeration paths; the bash suite covers the busy check and the
       # VM-to-runner correlation), and the guard that no *.py is tracked.
@@ -137,7 +144,7 @@ jobs:
           terraform_wrapper: false
 
       - name: terraform fmt
-        run: terraform -chdir=infra/terraform fmt -check -recursive
+        run: bash scripts/ci-terraform-fmt.sh
 
       - name: terraform validate and test (spill, backup)
         run: |

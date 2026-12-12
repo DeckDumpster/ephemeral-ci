@@ -3,3 +3,8 @@
 name = "static"
 run = "bash scripts/ci-static.sh"
 budget_ms = 3000
+
+[[check]]
+name = "terraform-fmt"
+run = "bash scripts/ci-terraform-fmt.sh"
+budget_ms = 3000
