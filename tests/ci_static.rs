@@ -196,6 +196,66 @@ fn ci_infra_job_and_checks_row_name_the_terraform_test_script() {
     );
 }
 
+#[test]
+fn stale_lock_file_fails_at_init_and_is_not_rewritten() {
+    let dir = scratch("tflock");
+    copy_tree(
+        &Path::new(ROOT).join("infra/terraform"),
+        &dir.join("infra/terraform"),
+    );
+    // No selection for the provider the config requires: init would write one.
+    let lock = dir.join("infra/terraform/.terraform.lock.hcl");
+    fs::write(&lock, "").unwrap();
+
+    let out = run_script("scripts/ci-terraform-test.sh", &dir);
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "expected failure: {text}");
+    assert!(
+        text.contains("terraform init failed in infra/terraform\n"),
+        "must fail at init: {text}"
+    );
+    assert_eq!(fs::read_to_string(&lock).unwrap(), "", "lock rewritten");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The value of the first `<key> = "<value>"` line in `text`.
+fn quoted<'a>(text: &'a str, key: &str) -> &'a str {
+    text.lines()
+        .find_map(|l| {
+            let rest = l.trim().strip_prefix(key)?.trim_start();
+            rest.strip_prefix("= \"")?.split('"').next()
+        })
+        .unwrap_or_else(|| panic!("no {key} in {text}"))
+}
+
+// CI installs from the registry, so only this catches a lock bumped without the flake.
+#[test]
+fn flake_supplies_the_provider_each_lock_file_pins() {
+    let flake = read("flake.nix");
+    for root in ["", "/bootstrap-identity", "/github"] {
+        let lock = read(&format!("infra/terraform{root}/.terraform.lock.hcl"));
+        for block in lock.split("provider \"registry.terraform.io/").skip(1) {
+            let address = block.split('"').next().unwrap();
+            let entry = flake
+                .split(&format!("address = \"{address}\";"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("flake.nix supplies no {address}"));
+            let entry = entry.split('}').next().unwrap();
+            assert_eq!(
+                quoted(entry, "version"),
+                quoted(block, "version"),
+                "{address} version in infra/terraform{root}"
+            );
+            let zh = format!("\"zh:{}\"", quoted(entry, "sha256"));
+            assert!(
+                block.contains(&zh),
+                "infra/terraform{root} does not lock {address} {zh}"
+            );
+        }
+    }
+}
+
 /// The text of one job in ci.yml: from its `  <name>:` line to the next job.
 fn ci_job(name: &str) -> String {
     let yml = read(".github/workflows/ci.yml");
