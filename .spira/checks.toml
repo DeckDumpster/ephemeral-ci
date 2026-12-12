@@ -8,3 +8,8 @@ budget_ms = 3000
 name = "terraform-fmt"
 run = "bash scripts/ci-terraform-fmt.sh"
 budget_ms = 3000
+
+[[check]]
+name = "terraform-test"
+run = "bash scripts/ci-terraform-test.sh"
+budget_ms = 120000

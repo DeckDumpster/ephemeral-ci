@@ -146,23 +146,8 @@ jobs:
       - name: terraform fmt
         run: bash scripts/ci-terraform-fmt.sh
 
-      - name: terraform validate and test (spill, backup)
-        run: |
-          terraform -chdir=infra/terraform init -backend=false -input=false
-          terraform -chdir=infra/terraform validate
-          terraform -chdir=infra/terraform test
-
-      - name: terraform validate and test (bootstrap-identity)
-        run: |
-          terraform -chdir=infra/terraform/bootstrap-identity init -backend=false -input=false
-          terraform -chdir=infra/terraform/bootstrap-identity validate
-          terraform -chdir=infra/terraform/bootstrap-identity test
-
-      - name: terraform validate and test (github)
-        run: |
-          terraform -chdir=infra/terraform/github init -backend=false -input=false
-          terraform -chdir=infra/terraform/github validate
-          terraform -chdir=infra/terraform/github test
+      - name: terraform validate and test
+        run: bash scripts/ci-terraform-test.sh
 
       - name: TerraformBootstrap stack tests
         working-directory: infra
