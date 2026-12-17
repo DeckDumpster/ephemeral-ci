@@ -1342,6 +1342,33 @@ PY
   || _fail "Test 19: reap.yml schedule gap is at most 10 minutes"
 
 # ============================================================
+# TEST 20: reap-report.sh opens one issue on the first failed sweep, adds
+# nothing while it keeps failing, and closes it on the first that works.
+# ============================================================
+(
+    set -euo pipefail
+    d="$TMPDIR_ROOT/report"
+    mkdir -p "$d"
+    cat > "$d/gh" <<'STUB'
+#!/bin/sh
+d="$(dirname "$0")"
+case "$1 $2" in
+    "issue list")   [ ! -e "$d/open" ] || echo 7 ;;
+    "issue create") touch "$d/open"; echo create >> "$d/log" ;;
+    "issue close")  rm "$d/open"; echo "close $3 $4 $5" >> "$d/log" ;;
+    *) exit 1 ;;
+esac
+STUB
+    chmod +x "$d/gh"
+    for result in success failure failure success success; do
+        GH="$d/gh" bash "$SCRIPT_DIR/reap-report.sh" "$result" "https://run/$result" >/dev/null
+    done
+    [ "$(cat "$d/log")" = "create
+close 7 --comment The sweep works again: https://run/success" ]
+) && _pass "Test 20: a failing sweep is reported once and closed when it works" \
+  || _fail "Test 20: a failing sweep is reported once and closed when it works"
+
+# ============================================================
 # Summary
 # ============================================================
 echo ""

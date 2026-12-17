@@ -1705,7 +1705,7 @@ fi
 #   - instance-id on stdout
 #   - vmid= empty (not a Proxmox VMID)
 #   - vmtoken on stdout
-#   - run-instances has no --user-data
+#   - no user-data carries the registration token
 #   - run-instances carries ephemeral-ci:vmtoken tag matching stdout vmtoken
 #   - send-command called with document name from the SSM parameter (DeliverDocumentName)
 #   - send-command --parameters carry RunnerToken, RunnerLabel, RunnerUrl, RunnerGroup
@@ -1754,11 +1754,11 @@ else
 fi
 
 if [ -f "$AWS_ARGV_FILE" ]; then
-    # run-instances must NOT contain --user-data
-    if grep "run-instances" "$AWS_ARGV_FILE" | grep -q -- "--user-data"; then
-        ko "test-29: run-instances should not carry --user-data (token must travel via SSM)"
+    # user-data is readable from the instance by the job: never the token
+    if [ -f "$AWS_USERDATA_COPY" ] && grep -q "test-token" "$AWS_USERDATA_COPY"; then
+        ko "test-29: user-data carries the registration token (it must travel via SSM)"
     else
-        ok "test-29: run-instances carries no --user-data"
+        ok "test-29: user-data does not carry the registration token"
     fi
 
     # run-instances must carry the vmtoken tag
@@ -2048,13 +2048,13 @@ fi
 #
 # The tailnet helper is replaced through TAILNET_SH so no Tailscale API is
 # called; the fake mints the key "tskey-auth-FAKE" and fails when told to.
-#   34: explicit false -- no user-data, no tailnet line, wait parameter 0
+#   34: explicit false -- no tailnet join, no tailnet line, wait parameter 0
 #       (the default is true since sp-vnq2ds: every EC2 runner reaches the cache)
 #   35: true -- user-data joins as tag:round-vm under spill-<vmtoken>, the
 #       document is told to wait, tailnet=up when the guest reports it
 #   36: true but the guest reports no join -- tailnet=unavailable and the
 #       provision still succeeds (the job runs cold, it does not fail)
-#   37: true but the key cannot be minted -- launch has no user-data,
+#   37: true but the key cannot be minted -- no tailnet join,
 #       tailnet=unavailable, provision still succeeds
 # ---------------------------------------------------------------------------
 FAKE_TAILNET="$SCRATCH/fake-tailnet.sh"
@@ -2080,10 +2080,10 @@ _run_tailnet_provision() {
 SPILL_TAILNET=false _run_tailnet_provision 34 && _rc=0 || _rc=$?
 [ "$_rc" -eq 0 ] && ok "test-34: spill-tailnet=false provisions" \
     || ko "test-34: provision failed (rc=$_rc; $(cat "$SCRATCH/err34"))"
-if ! grep "run-instances" "$AWS_ARGV_FILE" | grep -q -- "--user-data" && [ ! -e "$AWS_USERDATA_COPY" ]; then
-    ok "test-34: no user-data without spill-tailnet"
+if ! grep -q "tailscale" "$AWS_USERDATA_COPY" 2>/dev/null; then
+    ok "test-34: no tailnet join without spill-tailnet"
 else
-    ko "test-34: user-data present without spill-tailnet"
+    ko "test-34: tailnet join present without spill-tailnet"
 fi
 if ! grep -q "^tailnet=" "$SCRATCH/out34"; then
     ok "test-34: no tailnet= line on stdout"
@@ -2144,10 +2144,10 @@ grep -q "tailnet: unavailable" "$SCRATCH/err36" && ok "test-36: warning annotate
 SPILL_TAILNET=true FAKE_TAILNET_MINT_FAIL=1 _run_tailnet_provision 37 && _rc=0 || _rc=$?
 [ "$_rc" -eq 0 ] && ok "test-37: provision succeeds when the key cannot be minted" \
     || ko "test-37: provision failed (rc=$_rc; $(cat "$SCRATCH/err37"))"
-if ! grep "run-instances" "$AWS_ARGV_FILE" | grep -q -- "--user-data"; then
-    ok "test-37: no user-data when there is no key"
+if ! grep -q "tailscale" "$AWS_USERDATA_COPY" 2>/dev/null; then
+    ok "test-37: no tailnet join when there is no key"
 else
-    ko "test-37: user-data present despite mint failure"
+    ko "test-37: tailnet join present despite mint failure"
 fi
 grep -q "^tailnet=unavailable$" "$SCRATCH/out37" && ok "test-37: tailnet=unavailable on stdout" \
     || ko "test-37: expected tailnet=unavailable (stdout: $(cat "$SCRATCH/out37"))"
@@ -2158,6 +2158,43 @@ if grep "send-command" "$AWS_ARGV_FILE" | grep -q '"RunnerToken"' \
     ok "test-37: SSM document sent as a no-tailnet run sends it"
 else
     ko "test-37: degraded send carries a tailnet parameter (got: $(grep send-command "$AWS_ARGV_FILE" || true))"
+fi
+
+# ---------------------------------------------------------------------------
+# test-37b: inside a workflow run every instance starts the watcher for its own
+# run attempt, and the watcher powers off only on an explicit "completed".
+# ---------------------------------------------------------------------------
+REPO_SLUG=owner/repo GITHUB_RUN_ID=4242 GITHUB_RUN_ATTEMPT=2 SPILL_TAILNET=false \
+    _run_tailnet_provision 37b && _rc=0 || _rc=$?
+if [ "$_rc" -eq 0 ] && bash -n "$AWS_USERDATA_COPY" \
+   && grep -qF "systemd-run --unit=run-watch /usr/local/bin/run-watch 'https://api.github.com/repos/owner/repo/actions/runs/4242/attempts/2'" "$AWS_USERDATA_COPY"; then
+    ok "test-37b: user-data starts the watcher for this run attempt"
+else
+    ko "test-37b: no watcher in user-data (rc=$_rc: $(cat "$AWS_USERDATA_COPY" 2>/dev/null || echo missing))"
+fi
+
+_w="$SCRATCH/watch"
+mkdir -p "$_w"
+sed -n "/<<'RUNWATCH'$/,/^RUNWATCH$/p" "$AWS_USERDATA_COPY" | sed '1d;$d' > "$_w/run-watch"
+# curl answers from $_w/answers, one line a call; "fail" is a failed request.
+cat > "$_w/curl" <<'STUB'
+#!/bin/sh
+d="$(dirname "$0")"
+a="$(head -n1 "$d/answers")"
+sed -i 1d "$d/answers"
+echo x >> "$d/calls"
+[ "$a" != fail ] || exit 22
+printf '%s\n' "$a"
+STUB
+printf '#!/bin/sh\necho "$*" >> "$(dirname "$0")/shutdown-calls"\n' > "$_w/shutdown"
+chmod +x "$_w/curl" "$_w/shutdown"
+printf '%s\n' fail 'not json' '{"message":"rate limit"}' '{"status":"queued"}' \
+    '{"status":"in_progress"}' '{"status":"completed"}' > "$_w/answers"
+PATH="$_w:$PATH" RUN_WATCH_SECONDS=0 timeout 30 bash "$_w/run-watch" url >/dev/null 2>&1 || true
+if [ "$(wc -l < "$_w/calls")" -eq 6 ] && [ "$(cat "$_w/shutdown-calls")" = "-h now" ]; then
+    ok "test-37b: the watcher keeps the machine until the run is completed, then powers off"
+else
+    ko "test-37b: watcher ended after $(wc -l < "$_w/calls") answers (shutdown: $(cat "$_w/shutdown-calls" 2>/dev/null || echo never))"
 fi
 
 # ---------------------------------------------------------------------------

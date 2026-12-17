@@ -41,6 +41,12 @@ on:
 permissions:
   contents: read
   id-token: write   # OIDC token for assuming the AWS spill role
+  issues: write     # report opens and closes the failing-sweep issue
+
+# One pass at a time, so two failing passes cannot each open an issue.
+concurrency:
+  group: reap
+  cancel-in-progress: false
 
 jobs:
   reap:
@@ -57,7 +63,10 @@ jobs:
           role-to-assume: ${{ secrets.AWS_SPILL_ROLE_ARN }}
           aws-region: us-west-2
 
+      # The Proxmox leg runs only when the repository variable REAP_PROXMOX is
+      # "true". No repository starts a machine on Proxmox, so it is unset.
       - name: Connect to Tailscale
+        if: vars.REAP_PROXMOX == 'true'
         uses: tailscale/github-action@v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -65,6 +74,7 @@ jobs:
           tags: tag:ci
 
       - name: Write CA certificate
+        if: vars.REAP_PROXMOX == 'true'
         env:
           PVE_CA_CERT: ${{ vars.PVE_CA_CERT }}
         run: |
@@ -74,6 +84,7 @@ jobs:
       - name: Reap
         id: reap
         env:
+          REAP_PROXMOX: ${{ vars.REAP_PROXMOX == 'true' }}
           PVE_API_HOST: ${{ vars.PVE_API_HOST }}
           PVE_API_HOSTNAME: ${{ vars.PVE_NODE }}
           PVE_NODE: ${{ vars.PVE_NODE }}
@@ -148,3 +159,22 @@ jobs:
             exit 0
           fi
           echo "no orphans"
+
+  # One open issue while the sweep fails; closed by the first pass that works.
+  # A hand-dispatched dry run proves neither, so it reports nothing.
+  report:
+    needs: reap
+    if: >-
+      always() && (needs.reap.result == 'failure' || needs.reap.result == 'success')
+      && !(github.event_name == 'workflow_dispatch' && inputs.dry-run)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Open or close the failing-sweep issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.reap.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/reap-report.sh "$RESULT" "$RUN_URL"
