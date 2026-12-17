@@ -1,0 +1,44 @@
+name: Run-end check
+
+# Shows on a real machine that it ends when its run does, with no teardown job.
+# Each case launches an EC2 runner and deliberately never tears it down; the
+# machine must be terminated within 10 minutes of the run ending.
+#   no-teardown        the run succeeds and no teardown runs
+#   cancel             the job holds for 10 minutes: cancel the run once the
+#                      instance id is in the log
+#   provision-failure  registration is given 1 second, so provision fails after
+#                      the instance is up
+# Dispatch only: every run launches a paid instance.
+
+on:
+  workflow_dispatch:
+    inputs:
+      case:
+        description: How the run ends
+        type: choice
+        options: [no-teardown, cancel, provision-failure]
+        default: no-teardown
+
+permissions:
+  contents: read
+  id-token: write   # OIDC token for assuming the AWS spill role
+
+jobs:
+  leave-a-machine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./provision
+        with:
+          ts-oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts-oauth-secret:    ${{ secrets.TS_OAUTH_SECRET }}
+          runner-reg-pat:     ${{ secrets.RUNNER_REG_PAT }}
+          spill:              ec2-only
+          aws-role-to-assume: ${{ secrets.AWS_SPILL_ROLE_ARN }}
+          register-timeout-seconds: ${{ inputs.case == 'provision-failure' && '1' || '240' }}
+
+      - name: Hold until cancelled
+        if: inputs.case == 'cancel'
+        run: sleep 600

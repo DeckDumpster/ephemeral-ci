@@ -539,6 +539,22 @@ fn missing_pve_node_does_not_stop_the_ec2_leg() {
     assert!(err.contains("failed leg(s): Proxmox\n"), "{err}");
 }
 
+#[test]
+fn proxmox_leg_off_calls_no_proxmox_and_the_pass_succeeds() {
+    let mut h = Host::new("pveoff");
+    h.orphan_instance();
+    h.set("REAP_PROXMOX", "false");
+    h.set("STUB_VM_LIST", runner_list(207));
+    let argv = h.dir.join("argv.txt");
+    h.set("STUB_ARGV", argv.to_str().unwrap());
+    let r = h.run(8);
+    let err = stderr(&r);
+    assert!(r.status.success(), "{err}");
+    assert!(h.terminated().contains("i-orphan"), "{err}");
+    let calls = fs::read_to_string(&argv).unwrap_or_default();
+    assert!(!calls.contains(":8006"), "{calls}");
+}
+
 /// A Proxmox API that accepts and then stalls must not hold the EC2 leg: every
 /// call the reaper makes to it is bounded.
 #[test]

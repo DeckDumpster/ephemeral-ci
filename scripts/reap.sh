@@ -21,7 +21,8 @@
 # a licence: VM_EPOCH=0 resolves to 1970, making every VM past the cutoff
 # regardless of reality. "I cannot tell how old this is" must mean skip.
 #
-# A pass has two legs, Proxmox and EC2 spill. Each runs whatever happened in
+# A pass has two legs, Proxmox and EC2 spill (REAP_PROXMOX=false leaves out the
+# first). Each runs whatever happened in
 # the other, a leg that cannot enumerate destroys nothing in its own domain,
 # and the pass exits non-zero naming every leg that failed (sp-umzy1e).
 #
@@ -49,6 +50,8 @@
 #                      repository-registered runner. GH_ORG takes precedence.
 #
 # Optional:
+#   REAP_PROXMOX  — "false" skips the Proxmox leg without calling the API
+#                   (default: true)
 #   PVE_API_HOST  — Proxmox API host (default: localhost)
 #   PVE_API_PORT  — Proxmox API port (default: 8006)
 #   GH_RUN_GRACE  — seconds a run must have been finished before its VM is
@@ -933,7 +936,12 @@ fi  # end: aws CLI available block
 # a leg from an `if` or `||` would switch errexit off inside it.
 # ---------------------------------------------------------------------------
 failed_legs=()
-for leg in Proxmox:proxmox_leg EC2:ec2_leg; do
+legs=(Proxmox:proxmox_leg EC2:ec2_leg)
+if [ "${REAP_PROXMOX:-true}" = "false" ]; then
+    echo "reap.sh: Proxmox leg off (REAP_PROXMOX=false)" >&2
+    legs=(EC2:ec2_leg)
+fi
+for leg in "${legs[@]}"; do
     set +e
     ( set -e; "${leg#*:}" )
     leg_rc=$?

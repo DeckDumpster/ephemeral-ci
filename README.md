@@ -1,8 +1,32 @@
 # ephemeral-ci
 
 Per-run CI runners for every repository in this organization. A job asks for a
-runner, gets a Proxmox VM that has never run anything else, and the VM is
+runner, gets a machine that has never run anything else, and the machine is
 destroyed when the job ends.
+
+## Where test machines run today
+
+On Amazon EC2 (us-west-2). deckdumpster, pokedumpster, dumpstar and spira all set
+`spill: ec2-only`. No repository starts a machine on Proxmox. The Proxmox path in
+`provision` and `teardown` still works, but the sweep does not call it unless the
+repository variable `REAP_PROXMOX` is `true`. Set that variable before any
+repository goes back to Proxmox; the sweep's GitHub runner must be able to reach
+the API.
+
+## How a machine ends
+
+1. The caller's `teardown` job.
+2. **The machine itself.** From first boot it asks GitHub every two minutes about
+   the run attempt that launched it (`scripts/guest/run-watch.sh`) and powers off,
+   which terminates it, once that attempt is `completed`: cancelled, failed while
+   provisioning, or finished without a teardown. The request is anonymous, so
+   this needs a public repository; with a private one only 1 and 3 apply.
+3. The sweep (`reap.yml`, `scripts/reap.sh`), by finished run and by age, for
+   what 1 and 2 miss. GitHub runs its schedule far less often than asked.
+
+A failed sweep opens the issue "Reaper sweep is failing" in this repository; the
+next sweep that works closes it. The `Run-end check` workflow launches a machine
+and leaves it without a teardown, to show 2 on a real run.
 
 Two composite actions and the scripts behind them. Adopting it is about fifty
 lines of workflow in your repository; nothing is vendored and nothing is copied.
@@ -38,7 +62,7 @@ jobs:
           pve-api-host:       ${{ vars.PVE_API_HOST }}
           pve-node:           ${{ vars.PVE_NODE }}
           template-vmid:      ${{ vars.TEMPLATE_VMID }}
-          spill:              off
+          spill:              ec2-only
           spill-after-seconds: '0'
           spill-max-instances: '4'
           aws-role-to-assume: ${{ secrets.AWS_SPILL_ROLE_ARN }}
@@ -133,9 +157,8 @@ place, with email alerts at 80% of actual spend and when the month's forecasted
 total exceeds the limit. `SPILL_MAX_INSTANCES` (the `spill-max-instances` input)
 is the main lever for bounding cost per run.
 
-Do not set `spill: ec2-only`. That skips Proxmox entirely — every run pays for
-EC2, not just the runs that overflow. `ec2-only` exists for infrastructure probes
-and is not a normal CI setting.
+`spill: ec2-only` skips Proxmox entirely, and is what every repository sets
+today.
 
 The spill role's OIDC trust currently covers ephemeral-ci, pokedumpster,
 household, spira, and deckdumpster. Per-repository setup is required before spill
@@ -247,18 +270,13 @@ The `EC2 spill probe` workflow runs with `spill-tailnet: 'true'`. It asserts the
 instance appears as `tag:round-vm`, reaches `vars.SPILL_PROBE_CACHE_ADDR`
 (`host:port`) and is gone from the tailnet after teardown.
 
-The reaper's EC2 section (including the tailnet sweep) needs AWS credentials,
-which `reap.yml` does not configure today, so it logs "EC2 reaping skipped".
-Teardown's explicit logout and the ephemeral flag are what keep the tailnet
-clean until that is wired.
-
 ## The line between here and your repository
 
 | Here | Your repository |
 |---|---|
 | Cloning and destroying the VM | What runs on it |
 | Runner registration and deregistration | `deploy/runner-deps.sh` — the system packages your suite needs |
-| The scheduled reaper for orphans | `deploy/ci.sh` — the gate itself |
+| Ending a machine whose run is over, and the sweep behind it | `deploy/ci.sh` — the gate itself |
 | Tailnet and Proxmox credentials plumbing | The `test` job's name, which your ruleset requires |
 
 Dependencies stay with the repository that needs them **on purpose**. Baked into

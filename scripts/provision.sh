@@ -933,9 +933,13 @@ ec2_launch() {
     return 1
 }
 
-# ── Tailnet join (SPILL_TAILNET=true) ─────────────────────────────────────────
-# The instance joins the tailnet from its user-data, which cloud-init runs at
-# first boot, in parallel with the SSM agent coming Online. The auth key is
+# ── User-data: the run watcher and the tailnet join ───────────────────────────
+# cloud-init runs it at first boot. The watcher (guest/run-watch.sh) powers the
+# instance off when its run attempt completes, however it completed, including
+# when no job or teardown ever reached the instance. It starts from user-data so
+# that a provision that dies before delivering the token is covered too.
+#
+# With SPILL_TAILNET the instance also joins the tailnet, in parallel with the SSM agent coming Online. The auth key is
 # single-use, ephemeral, pre-approved and tagged tag:round-vm, and expires in
 # 15 minutes unused. The script reports its outcome in /run/ephemeral-ci-tailnet
 # ("up" or "failed"); the token-delivery SSM document waits on that file, bounded
@@ -945,11 +949,11 @@ ec2_launch() {
 # key is not in the process list of the calling runner.
 SPILL_USERDATA_ARGS=()
 SPILL_USERDATA_FILE=""
+SPILL_TAILNET_JOIN=""
 
 ec2_tailnet_userdata() {
     local authkey="$1" hostname="$2"
     cat <<UDEOF
-#!/bin/bash
 ST=/run/ephemeral-ci-tailnet
 done_with() { echo "\$1" > "\$ST.partial" && mv "\$ST.partial" "\$ST"; }
 if ! command -v tailscale >/dev/null 2>&1; then
@@ -977,9 +981,29 @@ ec2_prepare_tailnet() {
         printf '::warning::provision.sh: could not mint a tag:round-vm auth key; tailnet: unavailable\n' >&2
         return 0
     fi
+    SPILL_TAILNET_JOIN="$(ec2_tailnet_userdata "$authkey" "$(tailnet_hostname "$vmtoken")")"
+}
+
+ec2_watch_userdata() {
+    local url="https://api.github.com/repos/${REPO_SLUG}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}"
+    printf "cat > /usr/local/bin/run-watch <<'RUNWATCH'\n"
+    cat "${SCRIPT_DIR}/guest/run-watch.sh"
+    printf 'RUNWATCH\nchmod 755 /usr/local/bin/run-watch\n'
+    printf "systemd-run --unit=run-watch /usr/local/bin/run-watch '%s'\n" "$url"
+}
+
+# The watcher goes first: the tailnet part ends the script with exit 0.
+ec2_prepare_userdata() {
+    local watch=""
+    if [ -n "${REPO_SLUG:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ] && [ -n "${GITHUB_RUN_ATTEMPT:-}" ]; then
+        watch="$(ec2_watch_userdata)"
+    else
+        printf '::warning::provision.sh: not inside a workflow run; the instance will not end itself\n' >&2
+    fi
+    [ -n "$watch$SPILL_TAILNET_JOIN" ] || return 0
     SPILL_USERDATA_FILE="$(mktemp)"
     chmod 600 "$SPILL_USERDATA_FILE"
-    ec2_tailnet_userdata "$authkey" "$(tailnet_hostname "$vmtoken")" > "$SPILL_USERDATA_FILE"
+    printf '#!/bin/bash\n%s\n%s\n' "$watch" "$SPILL_TAILNET_JOIN" > "$SPILL_USERDATA_FILE"
     SPILL_USERDATA_ARGS=(--user-data "file://${SPILL_USERDATA_FILE}")
 }
 
@@ -1042,7 +1066,7 @@ ec2_deliver_token() {
     local iid="$1"
     # 0 tells the document not to wait for (or mention) the tailnet at all.
     local tailnet_wait=0
-    [ "$SPILL_TAILNET" = "true" ] && [ -n "$SPILL_USERDATA_FILE" ] \
+    [ -n "$SPILL_TAILNET_JOIN" ] \
         && tailnet_wait="$SPILL_TAILNET_WAIT_SECONDS"
 
     # TailnetWaitSeconds is sent only when there is a join to wait for. The
@@ -1184,6 +1208,7 @@ run_ec2_spill() {
     if [ "$SPILL_TAILNET" = "true" ]; then
         ec2_prepare_tailnet "$SPILL_VMTOKEN"
     fi
+    ec2_prepare_userdata
 
     SPILL_INSTANCE_ID="$(ec2_launch "$SPILL_AMI" "$SPILL_VMTOKEN")" || exit 1
 
@@ -1195,7 +1220,7 @@ run_ec2_spill() {
     printf 'backend=ec2\n'
     printf 'instance-id=%s\n' "$SPILL_INSTANCE_ID"
 
-    if [ "$SPILL_TAILNET" = "true" ] && [ -z "$SPILL_USERDATA_FILE" ]; then
+    if [ "$SPILL_TAILNET" = "true" ] && [ -z "$SPILL_TAILNET_JOIN" ]; then
         printf 'tailnet=unavailable\n'
     fi
 
