@@ -9,7 +9,8 @@
 # the backup writer (backup.tf): both are used unattended from the Spira
 # machine, and nothing there can assume a role without MFA. Their access keys
 # and the secrets' values are made outside Terraform. Only spira-concierge
-# reads the secrets. Nothing here can delete from or change the bucket; that
+# reads the secrets; that grant is declared in bootstrap-identity, which
+# can write the role. Nothing here can delete from or change the bucket; that
 # stays behind spira-concierge with MFA (terraform-deploy).
 
 locals {
@@ -89,17 +90,4 @@ resource "aws_secretsmanager_secret" "session_lake_writer_key" {
 resource "aws_secretsmanager_secret" "session_lake_reader_key" {
   description = "List-and-read access key for the session lake bucket"
   name        = "spira/session-lake/reader-key"
-}
-
-resource "aws_iam_role_policy" "concierge_session_lake_secret_read" {
-  name = "SessionLakeSecretRead"
-  role = "spira-concierge"
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
-      Resource = [aws_secretsmanager_secret.session_lake_writer_key.arn, aws_secretsmanager_secret.session_lake_reader_key.arn]
-    }]
-  })
 }

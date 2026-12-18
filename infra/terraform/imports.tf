@@ -261,9 +261,3 @@ import {
   to       = aws_secretsmanager_secret.backup_writer_key
   id       = var.physical_ids["backup_secret_arn"]
 }
-
-import {
-  for_each = local.import
-  to       = aws_iam_role_policy.concierge_secret_read
-  id       = "spira-concierge:ConciergeRolePolicy50292239"
-}
