@@ -85,12 +85,3 @@ resource "aws_secretsmanager_secret" "backup_writer_key" {
     ignore_changes = [recovery_window_in_days, force_overwrite_replica_secret]
   }
 }
-
-# spira-concierge is the existing role the Concierge runs as.
-resource "aws_iam_role_policy" "concierge_secret_read" {
-  name = "ConciergeRolePolicy50292239"
-  role = "spira-concierge"
-  policy = templatefile("${path.module}/policies/concierge-secret-read.policy.json.tftpl", {
-    writer_secret_arn = aws_secretsmanager_secret.backup_writer_key.arn
-  })
-}

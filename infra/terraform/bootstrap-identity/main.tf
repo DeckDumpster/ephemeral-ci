@@ -62,6 +62,42 @@ resource "aws_iam_user_policy" "bootstrap" {
   })
 }
 
+# spira-concierge is the existing role the Concierge runs as. Its inline
+# policies are declared here and not in infra/terraform, because terraform-deploy
+# is refused any write to that role (DenyIamWritesOnGuards).
+data "aws_secretsmanager_secret" "backup_writer_key" {
+  name = var.backup_secret_name
+}
+
+data "aws_secretsmanager_secret" "session_lake_writer_key" {
+  name = "spira/session-lake/writer-key"
+}
+
+data "aws_secretsmanager_secret" "session_lake_reader_key" {
+  name = "spira/session-lake/reader-key"
+}
+
+resource "aws_iam_role_policy" "concierge_secret_read" {
+  name = "ConciergeRolePolicy50292239"
+  role = "spira-concierge"
+  policy = templatefile("${path.module}/policies/concierge-secret-read.policy.json.tftpl", {
+    writer_secret_arn = data.aws_secretsmanager_secret.backup_writer_key.arn
+  })
+}
+
+resource "aws_iam_role_policy" "concierge_session_lake_secret_read" {
+  name = "SessionLakeSecretRead"
+  role = "spira-concierge"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = [data.aws_secretsmanager_secret.session_lake_writer_key.arn, data.aws_secretsmanager_secret.session_lake_reader_key.arn]
+    }]
+  })
+}
+
 import {
   for_each = local.import
   to       = aws_iam_user.bootstrap
@@ -86,12 +122,29 @@ import {
   id       = "cdk-bootstrap:BootstrapUserDefaultPolicy59B531F4"
 }
 
+import {
+  for_each = local.import
+  to       = aws_iam_role_policy.concierge_secret_read
+  id       = "spira-concierge:ConciergeRolePolicy50292239"
+}
+
+import {
+  for_each = local.import
+  to       = aws_iam_role_policy.concierge_session_lake_secret_read
+  id       = "spira-concierge:SessionLakeSecretRead"
+}
+
 output "BootstrapUserName" {
   value = aws_iam_user.bootstrap.name
 }
 
 output "BootstrapRoleArn" {
   value = aws_iam_role.bootstrap_admin.arn
+}
+
+variable "backup_secret_name" {
+  description = "Name of the backup writer's secret (physical_ids.backup_secret_name in infra/terraform/physical_ids.auto.tfvars.json)."
+  type        = string
 }
 
 variable "import_enabled" {

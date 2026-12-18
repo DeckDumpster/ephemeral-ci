@@ -16,11 +16,14 @@ parameter that names the image.
 | Root | Runs as | State key |
 | --- | --- | --- |
 | `infra/terraform` (spill + backup) | `terraform-deploy` | `ephemeral-ci/infra/terraform.tfstate` |
-| `infra/terraform/bootstrap-identity` | `cdk-bootstrap-admin` (MFA) | `ephemeral-ci/infra/bootstrap-identity/terraform.tfstate` |
+| `infra/terraform/bootstrap-identity` (bootstrap identity + grants to `spira-concierge`) | `cdk-bootstrap-admin` (MFA) | `ephemeral-ci/infra/bootstrap-identity/terraform.tfstate` |
 
 `bootstrap-identity` is its own root because the role it manages is
 `AdministratorAccess`: if `terraform-deploy` could edit it, `terraform-deploy`
-would be admin.
+would be admin. It also holds every inline policy on `spira-concierge`
+(`ConciergeRolePolicy50292239`, `SessionLakeSecretRead`), because
+`terraform-deploy` is refused any write to that role. It takes the backup
+secret's name as `-var backup_secret_name=...` (`physical_ids.backup_secret_name`).
 
 Policy and trust documents live as files in `policies/` and `documents/`,
 generated once from the synthesised CDK templates (statement order and content
@@ -123,7 +126,9 @@ snapshot bucket.
   cannot assume a role without an MFA code, so each is a machine user with a
   stored key, as the backup writer is. The keys and the secrets' values are
   made outside Terraform when the Concierge applies; only `spira-concierge`
-  may read the secrets.
+  may read the secrets. That grant (`SessionLakeSecretRead`,
+  `aws_iam_role_policy.concierge_session_lake_secret_read`) is declared in
+  `bootstrap-identity` and applied as `cdk-bootstrap-admin`.
 - The lake is read from the Spira machine by the lake tool, and by Ryan and the
   Concierge. No agent session holds either credential. Anything that can
   delete from or change the bucket (objects, policy, lifecycle) stays behind
@@ -185,7 +190,7 @@ snapshot bucket.
 | `WriterDefaultPolicyDC585BCE` | `aws_iam_user_policy.backup_writer` |
 | `WriterKey` | not managed (see above) |
 | `WriterKeySecret7FE05A53` | `aws_secretsmanager_secret.backup_writer_key` (metadata only) |
-| `ConciergeRolePolicy50292239` | `aws_iam_role_policy.concierge_secret_read` |
+| `ConciergeRolePolicy50292239` | `aws_iam_role_policy.concierge_secret_read`, now in `bootstrap-identity` (applied as `cdk-bootstrap-admin`) |
 
 ### BootstrapIdentity (`bootstrap-identity/`)
 
