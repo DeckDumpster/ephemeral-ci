@@ -71,6 +71,7 @@ jobs:
   provision:
     needs: [resolve]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       vmid:        ${{ steps.provision.outputs.vmid }}
       label:       ${{ steps.provision.outputs.label }}
@@ -432,6 +433,7 @@ jobs:
   teardown:
     needs: [provision, watchdog, verify, guard]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: always() && needs.provision.result != 'skipped'
     steps:
       - uses: actions/checkout@v4
@@ -462,6 +464,7 @@ jobs:
     needs: [provision, teardown]
     if: always() && needs.provision.outputs.tailnet == 'up'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 

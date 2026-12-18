@@ -51,8 +51,20 @@ concurrency:
 jobs:
   reap:
     runs-on: ubuntu-latest
+    timeout-minutes: 8   # well inside the 10-minute period
     steps:
+      # Only the files the sweep sources, and no more than a minute in all:
+      # git's own connect wait is 300 s (issue #253 hung five minutes here).
       - uses: actions/checkout@v4
+        timeout-minutes: 1
+        with:
+          sparse-checkout: |
+            scripts/reap.sh
+            scripts/run-record.sh
+            scripts/pvapi.sh
+            scripts/tailnet.sh
+            scripts/reap-report.sh
+          sparse-checkout-cone-mode: false
 
       # Without this reap.sh logs "AWS credentials not configured; EC2 reaping
       # skipped" and every instance a failed provision leaked counts against the
@@ -168,8 +180,20 @@ jobs:
       always() && (needs.reap.result == 'failure' || needs.reap.result == 'success')
       && !(github.event_name == 'workflow_dispatch' && inputs.dry-run)
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
+      # Only the files the sweep sources, and no more than a minute in all:
+      # git's own connect wait is 300 s (issue #253 hung five minutes here).
       - uses: actions/checkout@v4
+        timeout-minutes: 1
+        with:
+          sparse-checkout: |
+            scripts/reap.sh
+            scripts/run-record.sh
+            scripts/pvapi.sh
+            scripts/tailnet.sh
+            scripts/reap-report.sh
+          sparse-checkout-cone-mode: false
 
       - name: Open or close the failing-sweep issue
         env:
