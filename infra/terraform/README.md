@@ -106,6 +106,31 @@ JSON
 
 Verify: a push to `spira-round-candidate/x` by a non-App identity is refused.
 
+## Session lake
+
+`aws_s3_bucket.session_lake` (`session_lake.tf`, `spira-session-lake-<account>`)
+holds Spira's finished session transcripts and job records
+(`sessions/repo=<repo>/date=<day>/<job>/...`, `jobs/date=<day>/<job>.json`). It
+is private, encrypted and versioned, has no expiry rule, and is not the
+snapshot bucket.
+
+- Writer: IAM user `spira-session-lake-writer`, secret `spira/session-lake/writer-key`.
+  It may put objects that do not exist yet and nothing else (no read, list,
+  overwrite or delete).
+- Reader: IAM user `spira-session-lake-reader`, secret `spira/session-lake/reader-key`.
+  It may list and read and nothing else.
+- Users, not roles: both are used unattended from the Spira machine, which
+  cannot assume a role without an MFA code, so each is a machine user with a
+  stored key, as the backup writer is. The keys and the secrets' values are
+  made outside Terraform when the Concierge applies; only `spira-concierge`
+  may read the secrets.
+- The lake is read from the Spira machine by the lake tool, and by Ryan and the
+  Concierge. No agent session holds either credential. Anything that can
+  delete from or change the bucket (objects, policy, lifecycle) stays behind
+  `spira-concierge` with MFA (`terraform-deploy`).
+- Outputs: `SessionLakeBucketName`, `SessionLakeWriterUserName`,
+  `SessionLakeWriterSecretArn`, `SessionLakeReaderUserName`, `SessionLakeReaderSecretArn`.
+
 ## Not managed
 
 - `WriterKey` (the backup writer's access key): Terraform cannot import an
@@ -113,6 +138,8 @@ Verify: a push to `spira-round-candidate/x` by a non-App identity is refused.
   updating the secret.
 - The secret's value (key pair + bucket name): Terraform never holds the secret
   access key. Only the secret's metadata is managed.
+- The session lake users' access keys and their secrets' values: made outside
+  Terraform, as for the backup writer.
 - The Terraform state bucket and `terraform-deploy` role: `TerraformBootstrap`.
 
 ## CDK logical id -> Terraform address
