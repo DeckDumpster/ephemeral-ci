@@ -178,6 +178,7 @@ run "every_managed_principal_carries_the_deploy_boundary" {
       for p in [
         aws_iam_role.instance, aws_iam_role.spill, aws_iam_role.ami_build, aws_iam_role.ci_test,
         aws_iam_user.round_spill, aws_iam_user.backup_writer,
+        aws_iam_user.session_lake_writer, aws_iam_user.session_lake_reader,
       ] : p.permissions_boundary == "arn:aws:iam::189923011121:policy/terraform-deploy-boundary"
     ])
     error_message = "terraform-deploy may write a role or user only while it carries terraform-deploy-boundary"
@@ -196,6 +197,7 @@ run "boundary_cuts_nothing_the_policies_grant" {
         aws_iam_role_policy.spill.policy, aws_iam_role_policy.ami_build.policy,
         aws_iam_role_policy.ci_test.policy, aws_iam_policy.round_spill.policy,
         aws_iam_user_policy.backup_writer.policy,
+        aws_iam_user_policy.session_lake_writer.policy, aws_iam_user_policy.session_lake_reader.policy,
         ] : alltrue([
           for st in jsondecode(d).Statement : st.Effect != "Allow" || alltrue([
             for a in flatten([try(st.Action, [])]) :
@@ -371,5 +373,66 @@ run "ami_build_role_reads_round_instance_console" {
       contains(flatten([try(st.Condition.StringEquals["ec2:ResourceTag/spill:owner"], [])]), "round")
     ])
     error_message = "the AMI build role must read the console output of spill:owner=round instances"
+  }
+}
+
+run "session_lake_is_private_encrypted_and_versioned" {
+  command = apply
+
+  assert {
+    condition = alltrue([for k in ["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"] :
+    aws_s3_bucket_public_access_block.session_lake[k]])
+    error_message = "the session lake must block all four kinds of public access"
+  }
+
+  assert {
+    condition     = one(one(aws_s3_bucket_server_side_encryption_configuration.session_lake.rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256"
+    error_message = "the session lake must be encrypted"
+  }
+
+  assert {
+    condition     = aws_s3_bucket_versioning.session_lake.versioning_configuration[0].status == "Enabled"
+    error_message = "the session lake must be versioned"
+  }
+}
+
+# jsonencode sorts keys, so these compare whole statements.
+run "session_lake_writer_only_puts_new_objects" {
+  command = apply
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_user_policy.session_lake_writer.policy).Statement : jsonencode(st)] == [jsonencode({
+      Action    = "s3:PutObject"
+      Condition = { StringEquals = { "s3:if-none-match" = "*" } }
+      Effect    = "Allow"
+      Resource  = ["${aws_s3_bucket.session_lake.arn}/sessions/*", "${aws_s3_bucket.session_lake.arn}/jobs/*"]
+    })]
+    error_message = "the lake writer may put objects that do not exist yet, under sessions/ and jobs/, and nothing else"
+  }
+}
+
+run "session_lake_reader_only_lists_and_reads" {
+  command = apply
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_user_policy.session_lake_reader.policy).Statement : jsonencode(st)] == [
+      jsonencode({ Action = "s3:ListBucket", Effect = "Allow", Resource = aws_s3_bucket.session_lake.arn }),
+      jsonencode({ Action = "s3:GetObject", Effect = "Allow", Resource = "${aws_s3_bucket.session_lake.arn}/*" }),
+    ]
+    error_message = "the lake reader may list and read the lake bucket and nothing else"
+  }
+}
+
+run "session_lake_users_cannot_delete_or_change_the_bucket" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for d in [aws_iam_user_policy.session_lake_writer.policy, aws_iam_user_policy.session_lake_reader.policy] :
+      alltrue([for st in jsondecode(d).Statement : alltrue([
+        for a in flatten([st.Action]) : !can(regex("(Delete|Policy|Lifecycle|Acl|Versioning|Encryption|PublicAccessBlock|^s3:\\*$)", a))
+      ])])
+    ])
+    error_message = "no lake principal may delete, or change the bucket's policy, lifecycle or ACLs"
   }
 }

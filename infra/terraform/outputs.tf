@@ -60,3 +60,23 @@ output "WriterSecretArn" {
 output "TestenvResumeBucket" {
   value = aws_s3_bucket.testenv_resume.bucket
 }
+
+output "SessionLakeBucketName" {
+  value = aws_s3_bucket.session_lake.bucket
+}
+
+output "SessionLakeWriterUserName" {
+  value = aws_iam_user.session_lake_writer.name
+}
+
+output "SessionLakeWriterSecretArn" {
+  value = aws_secretsmanager_secret.session_lake_writer_key.arn
+}
+
+output "SessionLakeReaderUserName" {
+  value = aws_iam_user.session_lake_reader.name
+}
+
+output "SessionLakeReaderSecretArn" {
+  value = aws_secretsmanager_secret.session_lake_reader_key.arn
+}
