@@ -45,6 +45,49 @@ resource "aws_s3_bucket_lifecycle_configuration" "snapshot" {
     }
   }
 
+  # Control store snapshots, by kind: hourly for 7 days, daily for 90. Their sums and runs are
+  # uploaded first, so they expire a day after them. latest/ never expires; only the copies it
+  # replaced do. A bucket has one lifecycle configuration, so these rules live here and
+  # nowhere else.
+  dynamic "rule" {
+    for_each = {
+      "hourly/"       = 7
+      "hourly-chain/" = 8
+      "daily/"        = 90
+      "daily-chain/"  = 91
+    }
+
+    content {
+      id     = "expire-${rule.key}"
+      status = "Enabled"
+
+      filter {
+        prefix = rule.key
+      }
+
+      expiration {
+        days = rule.value
+      }
+
+      noncurrent_version_expiration {
+        noncurrent_days = 7
+      }
+    }
+  }
+
+  rule {
+    id     = "replaced-latest"
+    status = "Enabled"
+
+    filter {
+      prefix = "latest/"
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 7
+    }
+  }
+
   depends_on = [aws_s3_bucket_versioning.snapshot]
 }
 
