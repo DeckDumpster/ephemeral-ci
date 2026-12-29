@@ -3,7 +3,14 @@
     {
       "Action": "s3:PutObject",
       "Effect": "Allow",
-      "Resource": "${snapshot_bucket_arn}/spira/*"
+      "Resource": [
+        "${snapshot_bucket_arn}/spira/*",
+        "${snapshot_bucket_arn}/hourly/spira/*",
+        "${snapshot_bucket_arn}/hourly-chain/spira/*",
+        "${snapshot_bucket_arn}/daily/spira/*",
+        "${snapshot_bucket_arn}/daily-chain/spira/*",
+        "${snapshot_bucket_arn}/latest/spira/*"
+      ]
     }
   ],
   "Version": "2012-10-17"
