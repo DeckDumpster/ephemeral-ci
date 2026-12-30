@@ -21,7 +21,7 @@ parameter that names the image.
 `bootstrap-identity` is its own root because the role it manages is
 `AdministratorAccess`: if `terraform-deploy` could edit it, `terraform-deploy`
 would be admin. It also holds every inline policy on `spira-concierge`
-(`ConciergeRolePolicy50292239`, `SessionLakeSecretRead`), because
+(`ConciergeRolePolicy50292239`, `SessionLakeSecretRead`, `LeaseSecretRead`), because
 `terraform-deploy` is refused any write to that role. It takes the backup
 secret's name as `-var backup_secret_name=...` (`physical_ids.backup_secret_name`).
 
@@ -136,6 +136,20 @@ snapshot bucket.
 - Outputs: `SessionLakeBucketName`, `SessionLakeWriterUserName`,
   `SessionLakeWriterSecretArn`, `SessionLakeReaderUserName`, `SessionLakeReaderSecretArn`.
 
+## One-active lock
+
+`lease/<instance>.json` in the snapshot bucket says which Spira installation is
+active (`lease.tf`). The instance is `-var spira_instance=...`, `prod` unless set.
+
+- IAM user `spira-lease`, secret `spira/lease/key`. It may get and put that one
+  object: no list, no delete. The access key and the secret's value are made
+  outside Terraform.
+- Replaced versions under `lease/` expire after one day; the current one never does.
+- Apply `infra/terraform` first, then `bootstrap-identity`: the latter looks the
+  secret up by name to grant `spira-concierge` its read (`LeaseSecretRead`), and
+  its plan fails until the secret exists.
+- Outputs: `LeaseUserName`, `LeaseSecretArn`.
+
 ## Not managed
 
 - `WriterKey` (the backup writer's access key): Terraform cannot import an
@@ -143,8 +157,8 @@ snapshot bucket.
   updating the secret.
 - The secret's value (key pair + bucket name): Terraform never holds the secret
   access key. Only the secret's metadata is managed.
-- The session lake users' access keys and their secrets' values: made outside
-  Terraform, as for the backup writer.
+- The session lake and lock users' access keys and their secrets' values: made
+  outside Terraform, as for the backup writer.
 - The Terraform state bucket and `terraform-deploy` role: `TerraformBootstrap`.
 
 ## CDK logical id -> Terraform address

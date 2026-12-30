@@ -9,6 +9,17 @@ variable "alert_email" {
   default     = "me@ryangantt.com"
 }
 
+variable "spira_instance" {
+  description = "Name of the Spira instance. Its one-active lock is lease/<name>.json in the snapshot bucket (lease.tf)."
+  type        = string
+  default     = "prod"
+
+  validation {
+    condition     = can(regex("^[a-z0-9-]+$", var.spira_instance))
+    error_message = "spira_instance is lowercase letters, digits and hyphens: it names one object, never a pattern or a folder."
+  }
+}
+
 variable "physical_ids" {
   description = <<-E
     Physical ids of the resources CloudFormation named or numbered for itself.

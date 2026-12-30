@@ -178,7 +178,7 @@ run "every_managed_principal_carries_the_deploy_boundary" {
       for p in [
         aws_iam_role.instance, aws_iam_role.spill, aws_iam_role.ami_build, aws_iam_role.ci_test,
         aws_iam_user.round_spill, aws_iam_user.backup_writer,
-        aws_iam_user.session_lake_writer, aws_iam_user.session_lake_reader,
+        aws_iam_user.session_lake_writer, aws_iam_user.session_lake_reader, aws_iam_user.lease,
       ] : p.permissions_boundary == "arn:aws:iam::189923011121:policy/terraform-deploy-boundary"
     ])
     error_message = "terraform-deploy may write a role or user only while it carries terraform-deploy-boundary"
@@ -198,6 +198,7 @@ run "boundary_cuts_nothing_the_policies_grant" {
         aws_iam_role_policy.ci_test.policy, aws_iam_policy.round_spill.policy,
         aws_iam_user_policy.backup_writer.policy,
         aws_iam_user_policy.session_lake_writer.policy, aws_iam_user_policy.session_lake_reader.policy,
+        aws_iam_user_policy.lease.policy,
         ] : alltrue([
           for st in jsondecode(d).Statement : st.Effect != "Allow" || alltrue([
             for a in flatten([try(st.Action, [])]) :
@@ -434,5 +435,70 @@ run "session_lake_users_cannot_delete_or_change_the_bucket" {
       ])])
     ])
     error_message = "no lake principal may delete, or change the bucket's policy, lifecycle or ACLs"
+  }
+}
+
+run "lease_user_reads_and_writes_one_object" {
+  command = apply
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_user_policy.lease.policy).Statement : jsonencode(st)] == [jsonencode({
+      Action   = ["s3:GetObject", "s3:PutObject"]
+      Effect   = "Allow"
+      Resource = "${aws_s3_bucket.snapshot.arn}/lease/prod.json"
+    })]
+    error_message = "the lock's user may get and put lease/prod.json and nothing else"
+  }
+
+  assert {
+    condition = alltrue([
+      for r in flatten([for st in jsondecode(aws_iam_user_policy.backup_writer.policy).Statement : st.Resource]) :
+      !startswith(r, "${aws_s3_bucket.snapshot.arn}/lease/") && !startswith(r, "${aws_s3_bucket.snapshot.arn}/*")
+    ])
+    error_message = "the backup writer must not reach lease/"
+  }
+}
+
+run "lease_object_is_named_after_the_instance" {
+  command = apply
+
+  variables {
+    spira_instance = "other"
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_user_policy.lease.policy).Statement[0].Resource == "${aws_s3_bucket.snapshot.arn}/lease/other.json"
+    error_message = "another instance has its own lock object"
+  }
+}
+
+run "lease_instance_cannot_be_a_pattern" {
+  command = plan
+
+  variables {
+    spira_instance = "*"
+  }
+
+  expect_failures = [var.spira_instance]
+}
+
+run "lease_keeps_its_current_version_and_drops_replaced_ones_after_a_day" {
+  command = apply
+
+  assert {
+    condition = one([
+      for r in aws_s3_bucket_lifecycle_configuration.snapshot.rule :
+      one(r.noncurrent_version_expiration).noncurrent_days
+      if try(one(r.filter).prefix, "") == "lease/" && r.status == "Enabled"
+    ]) == 1
+    error_message = "replaced versions under lease/ expire after one day"
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_s3_bucket_lifecycle_configuration.snapshot.rule : length(r.expiration) == 0
+      if startswith("lease/", coalesce(try(one(r.filter).prefix, null), "lease/")) || startswith(coalesce(try(one(r.filter).prefix, null), "lease/"), "lease/")
+    ])
+    error_message = "no rule may expire the current version of an object under lease/"
   }
 }

@@ -88,6 +88,21 @@ resource "aws_s3_bucket_lifecycle_configuration" "snapshot" {
     }
   }
 
+  # The one-active lock (lease.tf) is rewritten every minute. Its current version
+  # never expires.
+  rule {
+    id     = "replaced-lease"
+    status = "Enabled"
+
+    filter {
+      prefix = "lease/"
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+  }
+
   depends_on = [aws_s3_bucket_versioning.snapshot]
 }
 
