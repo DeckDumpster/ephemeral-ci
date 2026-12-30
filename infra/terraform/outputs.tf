@@ -80,3 +80,11 @@ output "SessionLakeReaderUserName" {
 output "SessionLakeReaderSecretArn" {
   value = aws_secretsmanager_secret.session_lake_reader_key.arn
 }
+
+output "LeaseUserName" {
+  value = aws_iam_user.lease.name
+}
+
+output "LeaseSecretArn" {
+  value = aws_secretsmanager_secret.lease_key.arn
+}

@@ -77,6 +77,10 @@ data "aws_secretsmanager_secret" "session_lake_reader_key" {
   name = "spira/session-lake/reader-key"
 }
 
+data "aws_secretsmanager_secret" "lease_key" {
+  name = "spira/lease/key"
+}
+
 resource "aws_iam_role_policy" "concierge_secret_read" {
   name = "ConciergeRolePolicy50292239"
   role = "spira-concierge"
@@ -94,6 +98,19 @@ resource "aws_iam_role_policy" "concierge_session_lake_secret_read" {
       Effect   = "Allow"
       Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
       Resource = [data.aws_secretsmanager_secret.session_lake_writer_key.arn, data.aws_secretsmanager_secret.session_lake_reader_key.arn]
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "concierge_lease_secret_read" {
+  name = "LeaseSecretRead"
+  role = "spira-concierge"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = data.aws_secretsmanager_secret.lease_key.arn
     }]
   })
 }

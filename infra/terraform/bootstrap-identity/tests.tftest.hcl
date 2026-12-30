@@ -54,6 +54,20 @@ run "concierge_grants_read_only_the_named_secrets" {
     values = { arn = "arn:aws:secretsmanager:us-west-2:189923011121:secret:reader-CCCCCC" }
   }
 
+  override_data {
+    target = data.aws_secretsmanager_secret.lease_key
+    values = { arn = "arn:aws:secretsmanager:us-west-2:189923011121:secret:lease-DDDDDD" }
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.concierge_lease_secret_read.policy).Statement == [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = "arn:aws:secretsmanager:us-west-2:189923011121:secret:lease-DDDDDD"
+    }]
+    error_message = "LeaseSecretRead allows only GetSecretValue and DescribeSecret on the lock's secret"
+  }
+
   assert {
     condition = jsondecode(aws_iam_role_policy.concierge_session_lake_secret_read.policy).Statement == [{
       Effect   = "Allow"
