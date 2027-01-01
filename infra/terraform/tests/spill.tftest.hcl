@@ -463,7 +463,7 @@ run "lease_user_carries_the_deploy_boundary_tag" {
   command = apply
 
   assert {
-    condition     = try(aws_iam_user.lease.tags["terraform-deploy-boundary"], null) == "true"
+    condition     = try(aws_iam_user.lease.tags["terraform-deploy-boundary"], "") == "true"
     error_message = "terraform-deploy may create access keys only for users carrying terraform-deploy-boundary = \"true\""
   }
 }
