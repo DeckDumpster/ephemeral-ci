@@ -143,7 +143,11 @@ active (`lease.tf`). The instance is `-var spira_instance=...`, `prod` unless se
 
 - IAM user `spira-lease`, secret `spira/lease/key`. It may get and put that one
   object: no list, no delete. The access key and the secret's value are made
-  outside Terraform.
+  outside Terraform. A user whose key `terraform-deploy` makes outside Terraform
+  must carry the tag `terraform-deploy-boundary = "true"`: `iam:CreateAccessKey`
+  carries no `iam:PermissionsBoundary` condition key, so `TerraformBootstrap`
+  (`../lib/terraform-bootstrap-stack.ts`) scopes access-key actions to users
+  with that tag instead.
 - Replaced versions under `lease/` expire after one day; the current one never does.
 - Apply `infra/terraform` first, then `bootstrap-identity`: the latter looks the
   secret up by name to grant `spira-concierge` its read (`LeaseSecretRead`), and

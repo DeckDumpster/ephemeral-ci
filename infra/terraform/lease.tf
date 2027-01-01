@@ -11,6 +11,10 @@
 resource "aws_iam_user" "lease" {
   name                 = "spira-lease"
   permissions_boundary = local.permissions_boundary_arn
+
+  tags = {
+    terraform-deploy-boundary = "true"
+  }
 }
 
 resource "aws_iam_user_policy" "lease" {
