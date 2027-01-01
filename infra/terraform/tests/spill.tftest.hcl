@@ -459,6 +459,15 @@ run "lease_user_reads_and_writes_one_object" {
   }
 }
 
+run "lease_user_carries_the_deploy_boundary_tag" {
+  command = apply
+
+  assert {
+    condition     = try(aws_iam_user.lease.tags["terraform-deploy-boundary"], null) == "true"
+    error_message = "terraform-deploy may create access keys only for users carrying terraform-deploy-boundary = \"true\""
+  }
+}
+
 run "lease_object_is_named_after_the_instance" {
   command = apply
 
